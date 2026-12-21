@@ -41,6 +41,10 @@
     .leaflet-popup-content{color:#172033;line-height:1.55}.leaflet-popup-content a{color:#1769aa}
 
     .history-panel{margin-top:14px}.history-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.history-controls{display:flex;gap:8px;flex-wrap:wrap}.history-controls select,.history-controls button{font-size:12px;padding:8px 10px}.history-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}.history-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}.history-stat b{font-size:20px;display:block;margin-top:5px}.history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.history-chart{min-width:0;border:1px solid var(--line);background:#0e192a;border-radius:10px;padding:12px}.history-chart h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.history-chart canvas{width:100%;height:190px;display:block}.places-list{display:grid;gap:8px}.place-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--line);padding:5px 0}.place-row strong{color:var(--text)}
+
+    .pattern-panel{margin-top:14px}.pattern-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.pattern-controls select,.pattern-controls button{font-size:12px;padding:8px 10px}.pattern-status{font-size:11px;color:var(--muted);margin:12px 0}.pattern-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.pattern-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.pattern-stat b{display:block;font-size:21px;margin-top:6px;overflow-wrap:anywhere}.activity-box{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}.activity-status{font-size:17px;font-weight:800;margin:5px 0 8px}.pattern-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.pattern-subpanel{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.pattern-subpanel h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.pattern-subpanel canvas{width:100%;height:190px;display:block}.cluster-card{padding:10px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.65}.cluster-card:last-child{border-bottom:0}.cluster-card strong{font-size:12px}.regional-row{display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto;gap:9px;align-items:center;font-size:11px;margin:11px 0;color:var(--muted)}.regional-track{height:9px;background:#263750;border-radius:10px;overflow:hidden}.regional-fill{height:100%;background:#37b6a4;border-radius:10px}.pattern-limitations{padding-left:18px;margin:8px 0;color:var(--muted);font-size:11px;line-height:1.7}.status-higher{color:#ffbd59}.status-lower{color:#79bcff}.status-normal{color:#7de0c6}.status-insufficient{color:#ffbd59}
+    @media(max-width:700px){.pattern-grid{grid-template-columns:1fr}.pattern-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.regional-row{grid-template-columns:100px minmax(50px,1fr) auto}}
+
     @media(max-width:700px){.history-grid{grid-template-columns:1fr}.history-stats{grid-template-columns:1fr}.history-head{align-items:flex-start}}
 
     @media(max-width:900px){.layout{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.map{height:470px}}
@@ -107,6 +111,35 @@
       <div class="history-chart"><h3>Most frequent catalog place labels</h3><div id="placesList" class="places-list">Run historical analysis to see results.</div></div>
     </div>
     <div class="hint" id="historyFootnote" style="margin-top:12px">The historical query defaults to M2.5+ to keep requests manageable. USGS responses are limited to 20,000 events per request.</div>
+  </section>
+
+
+  <section class="panel pattern-panel">
+    <div class="history-head">
+      <div><h2 style="margin:0 0 5px">V1.3 Seismic Pattern Analysis</h2><div class="hint">Statistical screening of recorded Philippine earthquake catalog events</div></div>
+      <div class="pattern-controls">
+        <select id="patternYears" aria-label="Pattern analysis period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10" selected>Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select>
+        <select id="patternMinMag" aria-label="Pattern minimum magnitude"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select>
+        <select id="patternWindow" aria-label="Recent comparison window"><option value="7">Recent 7 days</option><option value="14">Recent 14 days</option><option value="30" selected>Recent 30 days</option><option value="60">Recent 60 days</option><option value="90">Recent 90 days</option></select>
+        <button id="loadPatterns" type="button">Analyze patterns</button>
+      </div>
+    </div>
+    <div id="patternStatus" class="pattern-status">Pattern analysis has not been loaded. Select your settings and choose Analyze patterns.</div>
+    <div id="patternWarning" class="notice" style="display:none;margin-bottom:12px"></div>
+    <div id="patternStats" class="pattern-stats"></div>
+    <div class="activity-box" id="activityBox" style="display:none">
+      <div class="label">Recent earthquake frequency comparison</div>
+      <div id="activityStatus" class="activity-status">—</div>
+      <div id="activityExplanation" style="font-size:12px;line-height:1.7;color:var(--muted)"></div>
+      <div id="activityMetrics" class="hint" style="margin-top:8px"></div>
+    </div>
+    <div class="pattern-grid">
+      <div class="pattern-subpanel"><h3>Detected earthquake clusters</h3><div id="clusterList" class="places-list">Run pattern analysis to see results.</div></div>
+      <div class="pattern-subpanel"><h3>Regional activity comparison</h3><div id="regionalList">Run pattern analysis to see results.</div><div class="hint">Bars show recent-window event counts. Baseline counts are shown at right.</div></div>
+      <div class="pattern-subpanel"><h3>Monthly earthquake frequency</h3><canvas id="patternMonthlyChart" height="190"></canvas></div>
+      <div class="pattern-subpanel"><h3>How to interpret this analysis</h3><ul id="patternLimitations" class="pattern-limitations"><li>Run pattern analysis to load the methodology and limitations.</li></ul></div>
+    </div>
+    <div class="hint" style="margin-top:12px">Source: USGS FDSN Event Web Service. Pattern results are descriptive screening statistics, not an earthquake forecast, prediction, or official warning.</div>
   </section>
 
 </main>
@@ -278,6 +311,80 @@
     }catch(error){$("historyStatus").textContent=error.message;}
     finally{btn.disabled=false;btn.textContent="Analyze history";}
   }
+
+  function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+  }
+
+  async function loadPatterns() {
+    const btn = $("loadPatterns");
+    btn.disabled = true;
+    btn.textContent = "Analyzing…";
+    $("patternStatus").textContent = "Requesting the historical earthquake catalog from USGS. This may take a little time.";
+    $("patternWarning").style.display = "none";
+    $("patternStats").innerHTML = "";
+    $("activityBox").style.display = "none";
+    try {
+      const params = new URLSearchParams({
+        years: $("patternYears").value,
+        minmag: $("patternMinMag").value,
+        windowDays: $("patternWindow").value
+      });
+      const response = await fetch(`/api/patterns?${params}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Pattern analysis request failed");
+      const a = data.analysis;
+      if (!a || !a.activity) throw new Error("The pattern API returned an unexpected response format.");
+
+      $("patternStatus").textContent = `Analyzed ${Number(a.returnedEvents || 0).toLocaleString()} catalog events over ${a.periodYears} year(s), minimum magnitude M${Number(a.minimumMagnitude).toFixed(1)}+. Recent comparison window: ${a.windowDays} days. Updated ${new Date(data.generatedAt).toLocaleString()}${data.cached ? " (cached result)" : " (fresh result)"}.`;
+      $("patternStats").innerHTML = [
+        ["Catalog events analyzed", Number(a.returnedEvents || 0).toLocaleString()],
+        ["Recent-window events", Number(a.recentWindowEvents || 0).toLocaleString()],
+        ["Detected clusters", Number(a.clusterCount || 0).toLocaleString()],
+        ["Average recent magnitude", a.averageRecentMagnitude == null ? "—" : Number(a.averageRecentMagnitude).toFixed(2)]
+      ].map(([label,value]) => `<div class="pattern-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
+
+      if (data.mayBeCapped) {
+        $("patternWarning").textContent = "The USGS response reached the 20,000-event limit. Results may be incomplete. Consider shortening the historical period or increasing the minimum magnitude.";
+        $("patternWarning").style.display = "block";
+      }
+
+      const activity = a.activity;
+      const statusClass = activity.status === "Higher-than-baseline frequency" ? "status-higher" : activity.status === "Lower-than-baseline frequency" ? "status-lower" : activity.status === "Within baseline range" ? "status-normal" : "status-insufficient";
+      $("activityBox").style.display = "block";
+      $("activityStatus").className = `activity-status ${statusClass}`;
+      $("activityStatus").textContent = activity.status || "Status unavailable";
+      $("activityExplanation").textContent = activity.explanation || "No interpretation was supplied by the API.";
+      const expected = activity.expectedCount == null ? "—" : Number(activity.expectedCount).toFixed(2);
+      const ratio = activity.rateRatio == null ? "—" : `${Number(activity.rateRatio).toFixed(2)}×`;
+      const z = activity.zScore == null ? "—" : Number(activity.zScore).toFixed(2);
+      $("activityMetrics").textContent = `Observed: ${activity.recentCount ?? 0} · Baseline expected: ${expected} · Rate ratio: ${ratio} · Z-score: ${z}`;
+
+      const clusters = Array.isArray(a.clusters) ? a.clusters : [];
+      $("clusterList").innerHTML = clusters.length ? clusters.map((c,i) => `<div class="cluster-card"><strong>Cluster ${i+1}: ${Number(c.eventCount || 0)} events</strong><br>Strongest: M${Number(c.strongestMagnitude || 0).toFixed(1)} · ${escapeHtml(c.strongestEventPlace || "Location unavailable")}<br>Period: ${c.startTime ? dateFmt(c.startTime) : "—"} to ${c.endTime ? dateFmt(c.endTime) : "—"}<br>Center: ${Number(c.center?.latitude).toFixed(3)}, ${Number(c.center?.longitude).toFixed(3)}<br><span class="hint">${escapeHtml(c.method || "Dashboard screening group")}</span></div>`).join("") : '<div class="empty">No clusters met the dashboard screening rule in this period.</div>';
+
+      const regions = Array.isArray(a.regionalCounts) ? a.regionalCounts : [];
+      const maxRecent = Math.max(1, ...regions.map(r => Number(r.recentEvents) || 0));
+      $("regionalList").innerHTML = regions.length ? regions.map(r => {
+        const recentCount = Number(r.recentEvents) || 0;
+        const baselineCount = Number(r.baselineEvents) || 0;
+        const width = Math.max(0, Math.min(100, recentCount / maxRecent * 100));
+        return `<div class="regional-row"><span>${escapeHtml(r.region)}</span><div class="regional-track" title="${recentCount} recent events"><div class="regional-fill" style="width:${width}%"></div></div><span>${recentCount} / ${baselineCount.toLocaleString()}</span></div>`;
+      }).join("") : '<div class="empty">No regional counts returned.</div>';
+
+      const monthly = Array.isArray(a.monthlyCounts) ? a.monthlyCounts : [];
+      drawBarChart("patternMonthlyChart", monthly.map(x => x.month), monthly.map(x => Number(x.count) || 0), "#37b6a4");
+      const limitations = Array.isArray(a.limitations) ? a.limitations : [];
+      $("patternLimitations").innerHTML = limitations.map(item => `<li>${escapeHtml(item)}</li>`).join("") || "<li>No limitations were supplied.</li>";
+    } catch (error) {
+      $("patternStatus").textContent = `${error.message} Please try again shortly.`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Analyze patterns";
+    }
+  }
+  $("loadPatterns").addEventListener("click", loadPatterns);
+
   $("loadHistory").addEventListener("click",loadHistory);
   window.addEventListener("resize",()=>{if($("historyStats").children.length){loadHistory();}});
 
