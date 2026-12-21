@@ -10,21 +10,27 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
-    :root{--bg:#0b1220;--panel:#111c2e;--panel2:#17243a;--text:#edf3fb;--muted:#9eb0c7;--line:#263750;--accent:#37b6a4;--blue:#5da9ff;--warn:#ffbd59}
-    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif}
+    :root{--bg:#0b1220;--panel:#111c2e;--panel2:#17243a;--text:#edf3fb;--muted:#9eb0c7;--line:#263750;--accent:#37b6a4;--warn:#ffbd59}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif}
     header{padding:22px max(20px,calc((100vw - 1400px)/2));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:#0d1728}
     .brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#1a9c92,#2468a9);display:grid;place-items:center;font-size:22px;font-weight:800}
     h1{font-size:19px;margin:0 0 4px}.sub{color:var(--muted);font-size:12px}.status{font-size:12px;color:#7de0c6}
-    main{max-width:1400px;margin:auto;padding:22px 20px 44px}.toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+    main{max-width:1400px;margin:auto;padding:22px 20px 44px}
+    .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
     select,button{background:var(--panel2);color:var(--text);border:1px solid var(--line);padding:10px 12px;border-radius:9px;font:inherit;font-size:13px}
-    button{cursor:pointer;background:#167d78;border-color:#167d78;font-weight:700}button:hover{filter:brightness(1.12)}
+    button{cursor:pointer;background:#167d78;border-color:#167d78;font-weight:700}button:hover{filter:brightness(1.12)}button:disabled{opacity:.65;cursor:wait}
     .updated{margin-left:auto;color:var(--muted);font-size:12px}
     .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
     .card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px}
     .card{padding:16px}.label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.value{font-size:27px;font-weight:800;margin-top:9px}.hint{font-size:11px;color:var(--muted);margin-top:5px}
     .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,.9fr);gap:14px}.panel{padding:16px;min-width:0}
-    .panel h2{font-size:15px;margin:0 0 12px}.map{height:520px;border-radius:10px;overflow:hidden;background:#17243a}
-    .side{display:grid;gap:14px;align-content:start}.event-list{max-height:350px;overflow:auto}
+    .panel h2{font-size:15px;margin:0 0 12px}.map{height:560px;width:100%;border-radius:10px;overflow:hidden;background:#17243a;z-index:1}
+    .map-tools{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+    .map-tools button{padding:7px 10px;font-size:11px}
+    .map-legend{display:flex;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:10px}
+    .legend-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+    .side{display:grid;gap:14px;align-content:start}.event-list{max-height:380px;overflow:auto}
     .event{padding:11px 0;border-bottom:1px solid var(--line);display:flex;gap:12px;align-items:flex-start}
     .mag{min-width:48px;height:42px;border-radius:9px;background:#20364e;display:grid;place-items:center;font-weight:800;color:#fff}
     .event strong{font-size:12px}.event small{display:block;color:var(--muted);font-size:11px;margin-top:4px;line-height:1.5}
@@ -32,8 +38,9 @@
     .empty,.loading{padding:24px;text-align:center;color:var(--muted);font-size:13px}
     footer{max-width:1400px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:11px;line-height:1.7}
     a{color:#79bcff}.legend{font-size:11px;color:var(--muted);margin-top:10px}
-    @media(max-width:900px){.layout{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.map{height:430px}}
-    @media(max-width:520px){main{padding:15px 12px 30px}header{padding:16px 12px}.cards{gap:8px}.card{padding:12px}.value{font-size:23px}.updated{width:100%;margin:0}.map{height:380px}}
+    .leaflet-popup-content{color:#172033;line-height:1.55}.leaflet-popup-content a{color:#1769aa}
+    @media(max-width:900px){.layout{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.map{height:470px}}
+    @media(max-width:520px){main{padding:15px 12px 30px}header{padding:16px 12px}.cards{gap:8px}.card{padding:12px}.value{font-size:23px}.updated{width:100%;margin:0}.map{height:390px}}
   </style>
 </head>
 <body>
@@ -56,7 +63,20 @@
     <div class="card"><div class="label">Data source</div><div class="value" style="font-size:19px">USGS</div><div class="hint">FDSN earthquake catalog</div></div>
   </section>
   <div class="layout">
-    <section class="panel"><h2>Interactive earthquake map</h2><div id="map" class="map"></div><div class="legend">Circle size and color represent recorded earthquake magnitude. Click a marker for event details.</div></section>
+    <section class="panel">
+      <div class="map-tools">
+        <h2 style="margin:0">Interactive earthquake map</h2>
+        <button id="resetMap" type="button">Reset map view</button>
+      </div>
+      <div id="map" class="map" aria-label="Interactive earthquake map"></div>
+      <div class="map-legend">
+        <span><i class="legend-dot" style="background:#4ab6a5"></i>M below 2</span>
+        <span><i class="legend-dot" style="background:#f2c14e"></i>M 2–3.9</span>
+        <span><i class="legend-dot" style="background:#f28e45"></i>M 4–5.9</span>
+        <span><i class="legend-dot" style="background:#e34d59"></i>M 6+</span>
+      </div>
+      <div class="legend">Markers show recorded earthquake epicenters from the selected catalog period. Marker size and color represent reported magnitude. Click a marker for event details.</div>
+    </section>
     <div class="side">
       <section class="panel"><h2>Recent recorded events</h2><div id="events" class="event-list"><div class="loading">Loading earthquake catalog…</div></div></section>
       <section class="panel"><h2>Seismic outlook and interpretation</h2>
@@ -74,58 +94,132 @@
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
-  const map = L.map("map").setView([12.5, 122.5], 5);
+  const PHILIPPINES_BOUNDS = L.latLngBounds([[4.3, 115.5], [21.8, 127.5]]);
+  const map = L.map("map", {
+    zoomControl: true,
+    minZoom: 3,
+    maxZoom: 12,
+    maxBounds: [[-10, 105], [35, 145]],
+    maxBoundsViscosity: 0.65
+  });
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    maxZoom: 18,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
   const markers = L.layerGroup().addTo(map);
   const $ = id => document.getElementById(id);
   const fmt = n => Number.isFinite(Number(n)) ? Number(n).toFixed(1) : "—";
   const dateFmt = t => new Date(t).toLocaleString();
-  function colorFor(m){return m>=6?"#e34d59":m>=4?"#f28e45":m>=2?"#f2c14e":"#4ab6a5"}
-  function markerRadius(m){return Math.max(4,Math.min(15,4+(Number(m)||0)*1.5))}
-  async function load(){
-    $("refresh").disabled = true; $("refresh").textContent = "Loading…";
+
+  function colorFor(m) {
+    return m >= 6 ? "#e34d59" : m >= 4 ? "#f28e45" : m >= 2 ? "#f2c14e" : "#4ab6a5";
+  }
+  function markerRadius(m) {
+    return Math.max(5, Math.min(17, 4 + (Number(m) || 0) * 1.7));
+  }
+  function resetMapView() {
+    if ($("region").value === "world") {
+      map.setView([15, 0], 2);
+    } else {
+      map.fitBounds(PHILIPPINES_BOUNDS, { padding: [18, 18] });
+    }
+    setTimeout(() => map.invalidateSize(), 100);
+  }
+
+  async function load() {
+    $("refresh").disabled = true;
+    $("refresh").textContent = "Loading…";
     $("events").innerHTML = '<div class="loading">Loading earthquake catalog…</div>';
-    try{
-      const params = new URLSearchParams({region:$("region").value,days:$("days").value,minmag:$("minmag").value});
+
+    try {
+      const params = new URLSearchParams({
+        region: $("region").value,
+        days: $("days").value,
+        minmag: $("minmag").value
+      });
       const response = await fetch(`/api/earthquakes?${params}`);
-      if(!response.ok) throw new Error("Earthquake service unavailable");
+      if (!response.ok) throw new Error("Earthquake service unavailable");
       const data = await response.json();
       const events = data.features || [];
       markers.clearLayers();
-      const bounds = [];
-      events.forEach(f=>{
-        const c = f.geometry && f.geometry.coordinates;
+
+      const eventBounds = [];
+      events.forEach(f => {
+        const coordinates = f.geometry && f.geometry.coordinates;
         const p = f.properties || {};
-        if(!c || c.length < 2) return;
-        const [lon,lat,depth] = c; const mag = Number(p.mag)||0;
-        const marker = L.circleMarker([lat,lon],{radius:markerRadius(mag),color:colorFor(mag),fillColor:colorFor(mag),fillOpacity:.78,weight:1});
-        marker.bindPopup(`<strong>M ${fmt(mag)}</strong><br>${p.place||"Location unavailable"}<br>Depth: ${fmt(depth)} km<br>${p.time?dateFmt(p.time):""}<br><a href="${p.url||"#"}" target="_blank" rel="noopener">USGS event details</a>`);
-        marker.addTo(markers); bounds.push([lat,lon]);
+        if (!coordinates || coordinates.length < 2) return;
+
+        const [lon, lat, depth] = coordinates;
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        const mag = Number(p.mag) || 0;
+        const marker = L.circleMarker([lat, lon], {
+          radius: markerRadius(mag),
+          color: colorFor(mag),
+          fillColor: colorFor(mag),
+          fillOpacity: 0.82,
+          weight: 1.5
+        });
+
+        const safePlace = String(p.place || "Location unavailable").replace(/[<>&"]/g, ch => ({
+          "<":"&lt;", ">":"&gt;", "&":"&amp;", '"':"&quot;"
+        }[ch]));
+        const eventUrl = typeof p.url === "string" && p.url.startsWith("https://") ? p.url : "https://earthquake.usgs.gov/";
+        marker.bindPopup(
+          `<strong>Magnitude ${fmt(mag)}</strong><br>${safePlace}<br>Depth: ${fmt(depth)} km<br>${p.time ? dateFmt(p.time) : "Time unavailable"}<br><a href="${eventUrl}" target="_blank" rel="noopener">USGS event details</a>`
+        );
+        marker.addTo(markers);
+        eventBounds.push([lat, lon]);
       });
+
       $("total").textContent = events.length.toLocaleString();
-      const mags = events.map(f=>Number(f.properties?.mag)).filter(Number.isFinite);
-      $("largest").textContent = mags.length ? Math.max(...mags).toFixed(1) : "—";
-      const biggest = events.reduce((best,f)=>!best || Number(f.properties?.mag)>Number(best.properties?.mag)?f:best,null);
+      const magnitudes = events.map(f => Number(f.properties?.mag)).filter(Number.isFinite);
+      $("largest").textContent = magnitudes.length ? Math.max(...magnitudes).toFixed(1) : "—";
+      const biggest = events.reduce((best, f) =>
+        !best || Number(f.properties?.mag) > Number(best.properties?.mag) ? f : best, null);
       $("largestPlace").textContent = biggest?.properties?.place || "No event recorded";
-      $("average").textContent = mags.length ? (mags.reduce((a,b)=>a+b,0)/mags.length).toFixed(2) : "—";
-      $("events").innerHTML = events.slice(0,60).map(f=>{
-        const p=f.properties||{}; const mag=Number(p.mag)||0;
-        return `<div class="event"><div class="mag" style="border-left:3px solid ${colorFor(mag)}">M ${fmt(mag)}</div><div><strong>${p.place||"Unknown location"}</strong><small>${p.time?dateFmt(p.time):"Time unavailable"}<br>Depth: ${fmt(f.geometry?.coordinates?.[2])} km · <a href="${p.url||"#"}" target="_blank" rel="noopener">Details</a></small></div></div>`;
+      $("average").textContent = magnitudes.length
+        ? (magnitudes.reduce((a, b) => a + b, 0) / magnitudes.length).toFixed(2)
+        : "—";
+
+      $("events").innerHTML = events.slice(0, 60).map(f => {
+        const p = f.properties || {};
+        const mag = Number(p.mag) || 0;
+        const place = String(p.place || "Unknown location").replace(/[<>&"]/g, ch => ({
+          "<":"&lt;", ">":"&gt;", "&":"&amp;", '"':"&quot;"
+        }[ch]));
+        const url = typeof p.url === "string" && p.url.startsWith("https://") ? p.url : "https://earthquake.usgs.gov/";
+        return `<div class="event">
+          <div class="mag" style="border-left:3px solid ${colorFor(mag)}">M ${fmt(mag)}</div>
+          <div><strong>${place}</strong><small>${p.time ? dateFmt(p.time) : "Time unavailable"}<br>Depth: ${fmt(f.geometry?.coordinates?.[2])} km · <a href="${url}" target="_blank" rel="noopener">Details</a></small></div>
+        </div>`;
       }).join("") || '<div class="empty">No events match the selected filters.</div>';
-      if(bounds.length && $("region").value==="world") map.fitBounds(bounds,{padding:[20,20],maxZoom:5});
-      else if($("region").value==="philippines") map.setView([12.5,122.5],5);
-      $("updated").textContent = `Updated ${new Date(data.generatedAt).toLocaleTimeString()} · ${data.cached?"cached":"fresh"} data`;
-    }catch(err){
-      $("events").innerHTML = `<div class="empty">${err.message}. Please try again shortly.</div>`;
+
+      if ($("region").value === "world") {
+        if (eventBounds.length) map.fitBounds(eventBounds, { padding: [24, 24], maxZoom: 4 });
+        else map.setView([15, 0], 2);
+      } else {
+        // Always show the complete Philippine archipelago, even when events cluster in one area.
+        map.fitBounds(PHILIPPINES_BOUNDS, { padding: [18, 18] });
+      }
+
+      $("updated").textContent = `Updated ${new Date(data.generatedAt).toLocaleTimeString()} · ${data.cached ? "cached" : "fresh"} data`;
+      setTimeout(() => map.invalidateSize(), 100);
+    } catch (error) {
+      $("events").innerHTML = `<div class="empty">${error.message}. Please try again shortly.</div>`;
       $("updated").textContent = "Data update failed";
-    }finally{$("refresh").disabled=false;$("refresh").textContent="Refresh data";}
+    } finally {
+      $("refresh").disabled = false;
+      $("refresh").textContent = "Refresh data";
+    }
   }
-  $("refresh").addEventListener("click",load);
-  ["region","days","minmag"].forEach(id=>$(id).addEventListener("change",load));
+
+  $("refresh").addEventListener("click", load);
+  $("resetMap").addEventListener("click", resetMapView);
+  ["region", "days", "minmag"].forEach(id => $(id).addEventListener("change", load));
+  resetMapView();
   load();
-  setInterval(load,5*60*1000);
+  window.addEventListener("resize", () => map.invalidateSize());
+  setInterval(load, 5 * 60 * 1000);
 </script>
 </body>
 </html>
