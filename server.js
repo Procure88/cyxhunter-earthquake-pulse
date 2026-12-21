@@ -8,6 +8,7 @@ const PORT = process.env.PORT || 3000;
 const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 const HISTORY_CACHE_TTL_MS = 60 * 60 * 1000;
 const PATTERN_CACHE_TTL_MS = 60 * 60 * 1000;
+const TIMELINE_CACHE_TTL_MS = 60 * 60 * 1000;
 
 const cache = new Map();
 
@@ -83,7 +84,7 @@ async function fetchCatalog({
 
   const response = await fetch(url, {
     headers: {
-      "User-Agent": "CyxhunterEarthquakePulse/1.3 (public seismic pattern analysis dashboard)"
+      "User-Agent": "CyxhunterEarthquakePulse/1.3 (public seismic monitoring, heatmap, and timeline dashboard)"
     },
     signal: AbortSignal.timeout(timeoutMs)
   });
@@ -627,7 +628,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.3.0",
+    version: "1.4.0",
     time: new Date().toISOString()
   });
 });
@@ -822,6 +823,83 @@ app.get("/api/patterns", async (req, res) => {
 });
 
 // ==========================================
+// V1.4 HISTORICAL TIMELINE / HEATMAP API
+// ==========================================
+
+app.get("/api/timeline", async (req, res) => {
+  const years = validYears(req.query.years);
+  const minmag = validMagnitude(req.query.minmag, 2.5);
+  const key = `timeline:${years}:${minmag}`;
+  const cached = cache.get(key);
+
+  if (cached && Date.now() - cached.savedAt < TIMELINE_CACHE_TTL_MS) {
+    return res.json({ ...cached.data, cached: true });
+  }
+
+  try {
+    const end = new Date();
+    const start = new Date(end);
+    start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
+      region: "philippines",
+      limit: 20000,
+      timeoutMs: 60000
+    });
+
+    const monthly = new Map();
+
+    for (const feature of result.features) {
+      const props = feature.properties || {};
+      if (!props.time) continue;
+
+      const date = new Date(props.time);
+
+      const month =
+        `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+
+      monthly.set(month, (monthly.get(month) || 0) + 1);
+    }
+
+    const data = {
+      source: "USGS FDSN Event Web Service",
+      generatedAt: new Date().toISOString(),
+      cached: false,
+      periodYears: years,
+      minimumMagnitude: minmag,
+      responseLimit: 20000,
+      mayBeCapped: result.features.length >= 20000,
+      returnedEvents: result.features.length,
+
+      monthlyCounts: [...monthly.entries()]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([month, count]) => ({ month, count })),
+
+      features: result.features
+    };
+
+    cache.set(key, { savedAt: Date.now(), data });
+
+    res.set("Cache-Control", "public, max-age=300");
+    res.json(data);
+
+  } catch (error) {
+    console.error(
+      "Earthquake timeline request failed:",
+      error.message
+    );
+
+    res.status(502).json({
+      error:
+        "Historical earthquake timeline is temporarily unavailable. Try a shorter period or a higher minimum magnitude."
+    });
+  }
+});
+
+// ==========================================
 // EARTHQUAKE SUMMARY API
 // ==========================================
 
@@ -918,6 +996,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse v1.3.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse v1.4.0 running on port ${PORT}`
   );
 });
