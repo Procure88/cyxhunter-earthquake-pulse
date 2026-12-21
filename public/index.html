@@ -51,7 +51,9 @@
     .timeline-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:6px}
     .timeline-note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px}
     .heat-legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:8px}
-    .heat-gradient{width:120px;height:9px;border-radius:8px;background:linear-gradient(90deg,#2b83ba,#abdda4,#ffffbf,#fdae61,#d7191c)}
+    .heat-gradient{width:150px;height:11px;border-radius:8px;background:linear-gradient(90deg,#2b83ba 0%,#abdda4 25%,#ffffbf 50%,#fdae61 75%,#d7191c 100%);border:1px solid #52647b}
+    .heat-scale{display:flex;justify-content:space-between;width:150px;font-size:10px;color:var(--muted);margin-top:-7px}
+    .heatmap-help{font-size:11px;color:var(--muted);line-height:1.5;margin-top:7px}
     .v14-summary{font-size:12px;color:var(--muted);margin:8px 0}
 
     @media(max-width:700px){.pattern-grid{grid-template-columns:1fr}.pattern-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.regional-row{grid-template-columns:100px minmax(50px,1fr) auto}}
@@ -94,6 +96,9 @@
         <span><i class="legend-dot" style="background:#f28e45"></i>M 4–5.9</span>
         <span><i class="legend-dot" style="background:#e34d59"></i>M 6+</span>
       </div>
+      <div class="heat-legend" id="mapHeatLegend"><strong>Earthquake density</strong><span class="heat-gradient"></span><span>Low → High</span></div>
+      <div class="heat-scale"><span>Low</span><span>Moderate</span><span>High</span></div>
+      <div class="heatmap-help" id="heatmapHelp">Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.</div>
       <div class="legend">Markers show recorded earthquake epicenters from the selected catalog period. Marker size and color represent reported magnitude. Click a marker for event details.</div>
     </section>
     <div class="side">
@@ -211,9 +216,11 @@
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
+  const canvasRenderer = L.canvas({ padding: 0.5 });
   const markers = L.layerGroup().addTo(map);
-  const timelineMarkers = L.layerGroup().addTo(map);
+  const timelineMarkers = L.layerGroup();
   let heatLayer = null;
+  let activeHeatPoints = [];
   let timelineData = null;
   let timelinePlayback = null;
   let heatmapVisible = false;
@@ -226,6 +233,27 @@
   }
   function markerRadius(m) {
     return Math.max(5, Math.min(17, 4 + (Number(m) || 0) * 1.7));
+  }
+  function setHeatmap(points) {
+    activeHeatPoints = Array.isArray(points) ? points : [];
+    if (heatLayer) {
+      map.removeLayer(heatLayer);
+      heatLayer = null;
+    }
+    if (activeHeatPoints.length && typeof L.heatLayer === "function") {
+      heatLayer = L.heatLayer(activeHeatPoints, {
+        radius: 34,
+        blur: 26,
+        maxZoom: 10,
+        max: 1,
+        minOpacity: 0.38,
+        gradient: {0.15:"#2b83ba",0.35:"#abdda4",0.55:"#ffffbf",0.75:"#fdae61",1:"#d7191c"}
+      });
+      if (heatmapVisible) heatLayer.addTo(map);
+    }
+    $("heatmapHelp").textContent = heatmapVisible
+      ? `Heatmap on · ${activeHeatPoints.length.toLocaleString()} recorded epicenters represented. Red areas indicate higher concentration in this selected dataset, not higher earthquake risk.`
+      : "Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.";
   }
   function resetMapView() {
     if ($("region").value === "world") {
@@ -240,6 +268,9 @@
     $("refresh").disabled = true;
     $("refresh").textContent = "Loading…";
     $("events").innerHTML = '<div class="loading">Loading earthquake catalog…</div>';
+    stopTimelinePlayback();
+    map.removeLayer(timelineMarkers);
+    markers.addTo(map);
 
     try {
       const params = new URLSearchParams({
@@ -252,6 +283,7 @@
       const data = await response.json();
       const events = data.features || [];
       markers.clearLayers();
+      const liveHeatPoints = [];
 
       const eventBounds = [];
       events.forEach(f => {
@@ -262,7 +294,9 @@
         const [lon, lat, depth] = coordinates;
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
         const mag = Number(p.mag) || 0;
+        liveHeatPoints.push([lat, lon, 1]);
         const marker = L.circleMarker([lat, lon], {
+          renderer: canvasRenderer,
           radius: markerRadius(mag),
           color: colorFor(mag),
           fillColor: colorFor(mag),
@@ -281,6 +315,7 @@
         eventBounds.push([lat, lon]);
       });
 
+      setHeatmap(liveHeatPoints);
       $("total").textContent = events.length.toLocaleString();
       const magnitudes = events.map(f => Number(f.properties?.mag)).filter(Number.isFinite);
       $("largest").textContent = magnitudes.length ? Math.max(...magnitudes).toFixed(1) : "—";
@@ -350,7 +385,10 @@
     const item = timelineData.monthlyCounts[index];
     if (!item) return;
     const monthFeatures = getTimelineMonthFeatures(item.month);
+    markers.clearLayers();
+    map.removeLayer(markers);
     timelineMarkers.clearLayers();
+    timelineMarkers.addTo(map);
 
     const heatPoints = [];
     monthFeatures.forEach(feature => {
@@ -359,9 +397,10 @@
       const props = feature.properties || {};
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
       const mag = Number(props.mag) || 0;
-      heatPoints.push([lat, lon, Math.max(0.25, Math.min(1, mag / 6))]);
+      heatPoints.push([lat, lon, 1]);
 
       const marker = L.circleMarker([lat, lon], {
+        renderer: canvasRenderer,
         radius: markerRadius(mag),
         color: colorFor(mag),
         fillColor: colorFor(mag),
@@ -373,18 +412,7 @@
       marker.addTo(timelineMarkers);
     });
 
-    if (heatLayer) map.removeLayer(heatLayer);
-    if (heatPoints.length && typeof L.heatLayer === "function") {
-      heatLayer = L.heatLayer(heatPoints, {
-        radius: 24,
-        blur: 18,
-        maxZoom: 10,
-        max: 1,
-        minOpacity: 0.25,
-        gradient: {0.2:"#2b83ba",0.4:"#abdda4",0.6:"#ffffbf",0.8:"#fdae61",1:"#d7191c"}
-      });
-      if (heatmapVisible) heatLayer.addTo(map);
-    }
+    setHeatmap(heatPoints);
 
     const date = new Date(`${item.month}-01T00:00:00Z`);
     $("timelineMonthLabel").textContent = date.toLocaleDateString(undefined, {year:"numeric",month:"long",timeZone:"UTC"});
@@ -446,11 +474,11 @@
     if (heatLayer) {
       if (heatmapVisible) heatLayer.addTo(map);
       else map.removeLayer(heatLayer);
-    } else if (heatmapVisible) {
-      $("timelineStatus").textContent = "Load the timeline first to display the earthquake heatmap.";
-      heatmapVisible = false;
     }
     $("toggleHeatmap").textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
+    $("heatmapHelp").textContent = heatmapVisible
+      ? `Heatmap on · ${activeHeatPoints.length.toLocaleString()} recorded epicenters represented. Red areas indicate higher concentration in this selected dataset, not higher earthquake risk.`
+      : "Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.";
   }
 
   function startTimelinePlayback() {
