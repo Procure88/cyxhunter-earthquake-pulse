@@ -43,6 +43,17 @@
     .history-panel{margin-top:14px}.history-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.history-controls{display:flex;gap:8px;flex-wrap:wrap}.history-controls select,.history-controls button{font-size:12px;padding:8px 10px}.history-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}.history-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}.history-stat b{font-size:20px;display:block;margin-top:5px}.history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.history-chart{min-width:0;border:1px solid var(--line);background:#0e192a;border-radius:10px;padding:12px}.history-chart h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.history-chart canvas{width:100%;height:190px;display:block}.places-list{display:grid;gap:8px}.place-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--line);padding:5px 0}.place-row strong{color:var(--text)}
 
     .pattern-panel{margin-top:14px}.pattern-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.pattern-controls select,.pattern-controls button{font-size:12px;padding:8px 10px}.pattern-status{font-size:11px;color:var(--muted);margin:12px 0}.pattern-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.pattern-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.pattern-stat b{display:block;font-size:21px;margin-top:6px;overflow-wrap:anywhere}.activity-box{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}.activity-status{font-size:17px;font-weight:800;margin:5px 0 8px}.pattern-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.pattern-subpanel{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.pattern-subpanel h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.pattern-subpanel canvas{width:100%;height:190px;display:block}.cluster-card{padding:10px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.65}.cluster-card:last-child{border-bottom:0}.cluster-card strong{font-size:12px}.regional-row{display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto;gap:9px;align-items:center;font-size:11px;margin:11px 0;color:var(--muted)}.regional-track{height:9px;background:#263750;border-radius:10px;overflow:hidden}.regional-fill{height:100%;background:#37b6a4;border-radius:10px}.pattern-limitations{padding-left:18px;margin:8px 0;color:var(--muted);font-size:11px;line-height:1.7}.status-higher{color:#ffbd59}.status-lower{color:#79bcff}.status-normal{color:#7de0c6}.status-insufficient{color:#ffbd59}
+
+    .v14-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
+    .v14-tools select,.v14-tools button{font-size:12px;padding:8px 10px}
+    .timeline-panel{margin-top:14px}
+    .timeline-slider{width:100%;accent-color:#37b6a4}
+    .timeline-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:6px}
+    .timeline-note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px}
+    .heat-legend{display:flex;gap:12px;align-items:center;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:8px}
+    .heat-gradient{width:120px;height:9px;border-radius:8px;background:linear-gradient(90deg,#2b83ba,#abdda4,#ffffbf,#fdae61,#d7191c)}
+    .v14-summary{font-size:12px;color:var(--muted);margin:8px 0}
+
     @media(max-width:700px){.pattern-grid{grid-template-columns:1fr}.pattern-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.regional-row{grid-template-columns:100px minmax(50px,1fr) auto}}
 
     @media(max-width:700px){.history-grid{grid-template-columns:1fr}.history-stats{grid-template-columns:1fr}.history-head{align-items:flex-start}}
@@ -74,7 +85,7 @@
     <section class="panel">
       <div class="map-tools">
         <h2 style="margin:0">Interactive earthquake map</h2>
-        <button id="resetMap" type="button">Reset map view</button>
+        <div class="v14-tools" style="margin:0"><button id="toggleHeatmap" type="button">Show heatmap</button><button id="resetMap" type="button">Reset map view</button></div>
       </div>
       <div id="map" class="map" aria-label="Interactive earthquake map"></div>
       <div class="map-legend">
@@ -96,6 +107,45 @@
       </section>
     </div>
   </div>
+
+
+  <section class="panel timeline-panel">
+    <div class="history-head">
+      <div>
+        <h2 style="margin:0 0 5px">V1.4 Earthquake Timeline</h2>
+        <div class="hint">Explore recorded Philippine earthquakes month by month using the USGS catalog.</div>
+      </div>
+      <div class="v14-tools" style="margin:0">
+        <select id="timelineYears" aria-label="Timeline historical period">
+          <option value="1">Past 1 year</option>
+          <option value="5" selected>Past 5 years</option>
+          <option value="10">Past 10 years</option>
+          <option value="20">Past 20 years</option>
+          <option value="30">Past 30 years</option>
+        </select>
+        <select id="timelineMinMag" aria-label="Timeline minimum magnitude">
+          <option value="1">M 1.0+</option>
+          <option value="2">M 2.0+</option>
+          <option value="2.5" selected>M 2.5+</option>
+          <option value="3">M 3.0+</option>
+          <option value="4">M 4.0+</option>
+        </select>
+        <button id="loadTimeline" type="button">Load timeline</button>
+      </div>
+    </div>
+    <div id="timelineStatus" class="v14-summary">Choose a period and select Load timeline.</div>
+    <div id="timelineWarning" class="notice" style="display:none;margin:8px 0"></div>
+    <div class="v14-tools">
+      <button id="timelinePlay" type="button" disabled>Play</button>
+      <button id="timelinePrev" type="button" disabled>Previous month</button>
+      <button id="timelineNext" type="button" disabled>Next month</button>
+      <span class="hint" id="timelineMonthLabel">No month selected</span>
+    </div>
+    <input id="timelineSlider" class="timeline-slider" type="range" min="0" max="0" value="0" disabled aria-label="Timeline month">
+    <div class="timeline-meta"><span id="timelineStartLabel">Start</span><span id="timelineCount">0 events in selected month</span><span id="timelineEndLabel">End</span></div>
+    <div class="heat-legend"><span>Heatmap intensity</span><span class="heat-gradient"></span><span>Lower to higher concentration</span></div>
+    <div class="timeline-note">Playback displays catalog events for the selected month. The heatmap shows the geographic concentration of those recorded epicenters. Results depend on catalog coverage and the selected magnitude threshold; they are not forecasts, hazard maps, or official warnings.</div>
+  </section>
 
   <section class="panel history-panel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">Historical seismic activity analysis</h2><div class="hint">USGS Philippine catalog records • Descriptive statistics, not a prediction</div></div>
@@ -147,6 +197,7 @@
   Data attribution: U.S. Geological Survey (USGS). Earthquake information may be revised as additional analysis becomes available. This site is an independent public information tool and is not an official government warning system. For Philippine official bulletins and instructions, follow DOST-PHIVOLCS and local authorities.
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
 <script>
   const PHILIPPINES_BOUNDS = L.latLngBounds([[4.3, 115.5], [21.8, 127.5]]);
   const map = L.map("map", {
@@ -161,6 +212,11 @@
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
   const markers = L.layerGroup().addTo(map);
+  const timelineMarkers = L.layerGroup().addTo(map);
+  let heatLayer = null;
+  let timelineData = null;
+  let timelinePlayback = null;
+  let heatmapVisible = false;
   const $ = id => document.getElementById(id);
   const fmt = n => Number.isFinite(Number(n)) ? Number(n).toFixed(1) : "—";
   const dateFmt = t => new Date(t).toLocaleString();
@@ -267,6 +323,175 @@
     }
   }
 
+
+
+  function stopTimelinePlayback() {
+    if (timelinePlayback) {
+      clearInterval(timelinePlayback);
+      timelinePlayback = null;
+    }
+    $("timelinePlay").textContent = "Play";
+  }
+
+  function getTimelineMonthFeatures(month) {
+    if (!timelineData || !Array.isArray(timelineData.features)) return [];
+    return timelineData.features.filter(feature => {
+      const time = Number(feature.properties?.time);
+      if (!Number.isFinite(time)) return false;
+      const date = new Date(time);
+      const key = `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+      return key === month;
+    });
+  }
+
+  function renderTimelineMonth() {
+    if (!timelineData || !timelineData.monthlyCounts.length) return;
+    const index = Number($("timelineSlider").value);
+    const item = timelineData.monthlyCounts[index];
+    if (!item) return;
+    const monthFeatures = getTimelineMonthFeatures(item.month);
+    timelineMarkers.clearLayers();
+
+    const heatPoints = [];
+    monthFeatures.forEach(feature => {
+      const coords = feature.geometry?.coordinates || [];
+      const lon = Number(coords[0]), lat = Number(coords[1]);
+      const props = feature.properties || {};
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+      const mag = Number(props.mag) || 0;
+      heatPoints.push([lat, lon, Math.max(0.25, Math.min(1, mag / 6))]);
+
+      const marker = L.circleMarker([lat, lon], {
+        radius: markerRadius(mag),
+        color: colorFor(mag),
+        fillColor: colorFor(mag),
+        fillOpacity: 0.85,
+        weight: 1.2
+      });
+      const safePlace = escapeHtml(props.place || "Location unavailable");
+      marker.bindPopup(`<strong>Magnitude ${fmt(mag)}</strong><br>${safePlace}<br>${props.time ? dateFmt(props.time) : "Time unavailable"}`);
+      marker.addTo(timelineMarkers);
+    });
+
+    if (heatLayer) map.removeLayer(heatLayer);
+    if (heatPoints.length && typeof L.heatLayer === "function") {
+      heatLayer = L.heatLayer(heatPoints, {
+        radius: 24,
+        blur: 18,
+        maxZoom: 10,
+        max: 1,
+        minOpacity: 0.25,
+        gradient: {0.2:"#2b83ba",0.4:"#abdda4",0.6:"#ffffbf",0.8:"#fdae61",1:"#d7191c"}
+      });
+      if (heatmapVisible) heatLayer.addTo(map);
+    }
+
+    const date = new Date(`${item.month}-01T00:00:00Z`);
+    $("timelineMonthLabel").textContent = date.toLocaleDateString(undefined, {year:"numeric",month:"long",timeZone:"UTC"});
+    $("timelineCount").textContent = `${monthFeatures.length.toLocaleString()} events in selected month`;
+    $("timelineSlider").value = String(index);
+    $("timelinePrev").disabled = index <= 0;
+    $("timelineNext").disabled = index >= timelineData.monthlyCounts.length - 1;
+  }
+
+  async function loadTimeline() {
+    const btn = $("loadTimeline");
+    stopTimelinePlayback();
+    btn.disabled = true;
+    btn.textContent = "Loading…";
+    $("timelineStatus").textContent = "Requesting historical earthquake events from USGS…";
+    $("timelineWarning").style.display = "none";
+    try {
+      const years = $("timelineYears").value;
+      const minmag = $("timelineMinMag").value;
+      const response = await fetch(`/api/timeline?years=${encodeURIComponent(years)}&minmag=${encodeURIComponent(minmag)}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Timeline request failed");
+      if (!Array.isArray(data.monthlyCounts) || !Array.isArray(data.features)) {
+        throw new Error("The timeline service returned an unexpected response.");
+      }
+      timelineData = data;
+      $("timelineStatus").textContent = `Loaded ${Number(data.returnedEvents || 0).toLocaleString()} catalog events across the past ${data.periodYears} year(s), minimum M${Number(data.minimumMagnitude).toFixed(1)}+. ${data.cached ? "Cached result." : "Fresh catalog result."}`;
+      if (data.mayBeCapped) {
+        $("timelineWarning").textContent = "The USGS response reached the 20,000-event limit. Some events may be missing. Shorten the period or raise the minimum magnitude for a less restricted result.";
+        $("timelineWarning").style.display = "block";
+      }
+      const months = data.monthlyCounts;
+      $("timelineSlider").min = "0";
+      $("timelineSlider").max = String(Math.max(0, months.length - 1));
+      $("timelineSlider").value = String(Math.max(0, months.length - 1));
+      $("timelineSlider").disabled = !months.length;
+      $("timelinePlay").disabled = months.length < 2;
+      $("timelinePrev").disabled = true;
+      $("timelineNext").disabled = months.length < 2;
+      $("timelineStartLabel").textContent = months.length ? months[0].month : "No data";
+      $("timelineEndLabel").textContent = months.length ? months[months.length - 1].month : "No data";
+      if (months.length) renderTimelineMonth();
+      else {
+        timelineMarkers.clearLayers();
+        if (heatLayer) map.removeLayer(heatLayer);
+        $("timelineMonthLabel").textContent = "No events found";
+        $("timelineCount").textContent = "0 events";
+      }
+    } catch (error) {
+      $("timelineStatus").textContent = `${error.message} Please try again shortly.`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Load timeline";
+    }
+  }
+
+  function toggleHeatmap() {
+    heatmapVisible = !heatmapVisible;
+    if (heatLayer) {
+      if (heatmapVisible) heatLayer.addTo(map);
+      else map.removeLayer(heatLayer);
+    } else if (heatmapVisible) {
+      $("timelineStatus").textContent = "Load the timeline first to display the earthquake heatmap.";
+      heatmapVisible = false;
+    }
+    $("toggleHeatmap").textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
+  }
+
+  function startTimelinePlayback() {
+    if (!timelineData || timelineData.monthlyCounts.length < 2) return;
+    if (timelinePlayback) {
+      stopTimelinePlayback();
+      return;
+    }
+    const slider = $("timelineSlider");
+    if (Number(slider.value) >= Number(slider.max)) slider.value = "0";
+    $("timelinePlay").textContent = "Pause";
+    renderTimelineMonth();
+    timelinePlayback = setInterval(() => {
+      const next = Number(slider.value) + 1;
+      if (next > Number(slider.max)) {
+        stopTimelinePlayback();
+        return;
+      }
+      slider.value = String(next);
+      renderTimelineMonth();
+      if (next >= Number(slider.max)) stopTimelinePlayback();
+    }, 700);
+  }
+
+  $("loadTimeline").addEventListener("click", loadTimeline);
+  $("toggleHeatmap").addEventListener("click", toggleHeatmap);
+  $("timelineSlider").addEventListener("input", () => {
+    stopTimelinePlayback();
+    renderTimelineMonth();
+  });
+  $("timelinePlay").addEventListener("click", startTimelinePlayback);
+  $("timelinePrev").addEventListener("click", () => {
+    stopTimelinePlayback();
+    $("timelineSlider").value = String(Math.max(0, Number($("timelineSlider").value) - 1));
+    renderTimelineMonth();
+  });
+  $("timelineNext").addEventListener("click", () => {
+    stopTimelinePlayback();
+    $("timelineSlider").value = String(Math.min(Number($("timelineSlider").max), Number($("timelineSlider").value) + 1));
+    renderTimelineMonth();
+  });
 
   function drawBarChart(canvasId, labels, values, color, rotate=false) {
     const canvas = $(canvasId);
