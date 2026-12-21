@@ -1,59 +1,32 @@
-# Cyxhunter Earthquake Pulse v1.0
+# Cyxhunter Earthquake Pulse v1.2
 
-A free, public earthquake-monitoring dashboard using the USGS FDSN Earthquake Catalog.
+Free public earthquake monitoring and descriptive historical seismic analysis for the Philippines, using the USGS FDSN Event Web Service.
 
-## Included in v1.0
-
-- Philippine and worldwide earthquake catalog queries
-- Interactive Leaflet map
-- Magnitude, time-period, and region filters
-- Event list with magnitude, location, depth, time, and USGS detail links
-- Basic descriptive statistics
-- Five-minute server-side data cache
-- No API key and no paid AI service required
-
-## Important scientific limitation
-
-This version monitors recorded earthquakes and summarizes observed activity. It does **not** predict future earthquake dates, times, epicenters, or magnitudes. A later forecasting release must use validated statistical methods and clearly communicate uncertainty. Event clustering alone must never be presented as proof that a major earthquake is imminent.
+## Features
+- Live earthquake catalog map and filters.
+- Historical USGS catalog analysis for 1, 5, 10, 20, or 30 years.
+- Monthly event counts, magnitude bands, depth bands, and frequent catalog place labels.
+- Server-side caching to reduce repeated requests.
+- No API key, paid AI API, or paid data subscription required.
 
 ## Run locally
-
-Requirements: Node.js 20 or newer.
-
+Requires Node.js 20 or newer.
 ```bash
 npm install
 npm start
 ```
+Open http://localhost:3000.
 
-Open `http://localhost:3000`.
+## Render
+Build command: `npm install`
+Start command: `npm start`
+No environment variables required. Keep Root Directory blank when the repository root contains `server.js`, `package.json`, and `public/`.
 
-## Deploy to Render
+## Data and limitations
+Historical results are queried from the USGS FDSN Event Web Service when requested and cached in server memory for up to one hour. This is not a permanent historical database. Each history query is capped at 20,000 returned events; the interface warns when that limit is reached. The default minimum magnitude is M2.5 to keep long-period queries manageable. Catalog completeness varies by time, location, magnitude, and reporting practices. Place labels are catalog descriptions, not fault zones or risk rankings.
 
-1. Create a new GitHub repository and upload the contents of this folder.
-2. In Render, create a new **Web Service** connected to that repository.
-3. Build command: `npm install`
-4. Start command: `npm start`
-5. Runtime: Node.js.
-6. No environment variables or API keys are required.
+Historical frequency, clusters, and magnitude distributions are descriptive only. They cannot reliably predict the date, time, location, or magnitude of a future earthquake. This is not an official warning system. Follow DOST-PHIVOLCS and local authorities for official information.
 
-Free hosting availability and sleep/resource limits depend on Render's current plan.
-
-## Data source
-
-USGS FDSN Event Web Service:
-https://earthquake.usgs.gov/fdsnws/event/1/
-
-USGS GeoJSON feeds:
-https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php
-
-Philippine official earthquake information:
-https://www.phivolcs.dost.gov.ph/
-
-## Next planned development
-
-- Persistent historical event database
-- PHIVOLCS bulletin ingestion, subject to permitted access and source validation
-- Fault and seismic hazard layers from authoritative geospatial datasets
-- Regional baseline-rate and probability models
-- Validated aftershock forecasting
-- Alert configuration and public bulletin generator
+## Sources
+- USGS FDSN Event Web Service: https://earthquake.usgs.gov/fdsnws/event/1/
+- DOST-PHIVOLCS: https://www.phivolcs.dost.gov.ph/
