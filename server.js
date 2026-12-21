@@ -13,6 +13,162 @@ const NCR_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const cache = new Map();
 
+// ==========================================
+// V1.7 OFFICIAL-BOUNDARY GEOGRAPHIC ENGINE
+// Boundary files: faeldon/philippines-json-maps
+// Based on NAMRIA/PSA boundaries via OCHA COD-AB.
+// PSGC 3Q 2026. Boundary data is fetched and cached.
+// ==========================================
+const BOUNDARY_BASE = "https://raw.githubusercontent.com/faeldon/philippines-json-maps/master/latest/geojson";
+const BOUNDARY_TTL_MS = 24 * 60 * 60 * 1000;
+let boundaryCache = null;
+let boundaryPromise = null;
+
+function pointInRing(point, ring) {
+  const x = point[0], y = point[1];
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = ring[i][0], yi = ring[i][1];
+    const xj = ring[j][0], yj = ring[j][1];
+    const intersects = ((yi > y) !== (yj > y)) &&
+      (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-15) + xi);
+    if (intersects) inside = !inside;
+  }
+  return inside;
+}
+function pointInPolygon(lon, lat, polygon) {
+  if (!Array.isArray(polygon) || !polygon.length) return false;
+  if (!pointInRing([lon, lat], polygon[0])) return false;
+  for (let i = 1; i < polygon.length; i++) {
+    if (pointInRing([lon, lat], polygon[i])) return false;
+  }
+  return true;
+}
+function pointInGeometry(lon, lat, geometry) {
+  if (!geometry) return false;
+  if (geometry.type === "Polygon") return pointInPolygon(lon, lat, geometry.coordinates);
+  if (geometry.type === "MultiPolygon") return geometry.coordinates.some(poly => pointInPolygon(lon, lat, poly));
+  return false;
+}
+function featureName(feature, level) {
+  const p = feature.properties || {};
+  return p[`adm${level}_en`] || p[`adm${level}_name`] || p.name || p.NAME_1 || p.NAME_2 || "Unnamed area";
+}
+function featureCode(feature, level) {
+  const p = feature.properties || {};
+  return p[`adm${level}_psgc`] ?? feature.id ?? null;
+}
+async function fetchGeoJson(url) {
+  const response = await fetch(url, { headers: { Accept: "application/geo+json, application/json" } });
+  if (!response.ok) throw new Error(`Boundary data request failed (${response.status}): ${url}`);
+  const data = await response.json();
+  if (!data || !Array.isArray(data.features)) throw new Error("Boundary dataset did not return a GeoJSON FeatureCollection.");
+  return data;
+}
+async function loadBoundaryData(force = false) {
+  if (!force && boundaryCache && Date.now() - boundaryCache.loadedAt < BOUNDARY_TTL_MS) return boundaryCache;
+  if (boundaryPromise) return boundaryPromise;
+  boundaryPromise = (async () => {
+    const country = await fetchGeoJson(`${BOUNDARY_BASE}/country/lowres/country.0.001.json`);
+    const regionFeatures = country.features || [];
+    if (!regionFeatures.length) throw new Error("No Philippine region polygons were found in the boundary dataset.");
+    const provinceResults = await Promise.all(regionFeatures.map(async regionFeature => {
+      const code = featureCode(regionFeature, 1);
+      if (code == null) return [];
+      const url = `${BOUNDARY_BASE}/regions/lowres/provdists-region-${code}.0.001.json`;
+      try { return (await fetchGeoJson(url)).features || []; }
+      catch (error) {
+        console.warn("Unable to load province/district boundary", code, error.message);
+        return [];
+      }
+    }));
+    const provinces = provinceResults.flat();
+    if (!provinces.length) throw new Error("Philippine province/district boundary polygons could not be loaded.");
+    const allAreas = provinces.map(f => ({
+      region: f.properties?.adm1_en || "Unassigned region",
+      regionCode: f.properties?.adm1_psgc ?? null,
+      province: featureName(f, 2),
+      provinceCode: featureCode(f, 2),
+      geometry: f.geometry,
+      isNcr: String(f.properties?.adm1_psgc ?? "") === "1300000000" || /national capital region|\bncr\b/i.test(f.properties?.adm1_en || "")
+    })).filter(a => a.geometry);
+    const ncrAreas = allAreas.filter(a => a.isNcr);
+    if (!ncrAreas.length) throw new Error("NCR district polygons were not found in the boundary dataset.");
+    let minLon=Infinity,maxLon=-Infinity,minLat=Infinity,maxLat=-Infinity;
+    function visit(coords) {
+      if (!Array.isArray(coords)) return;
+      if (coords.length >= 2 && typeof coords[0] === "number" && typeof coords[1] === "number") {
+        minLon=Math.min(minLon,coords[0]); maxLon=Math.max(maxLon,coords[0]);
+        minLat=Math.min(minLat,coords[1]); maxLat=Math.max(maxLat,coords[1]);
+      } else coords.forEach(visit);
+    }
+    ncrAreas.forEach(a => visit(a.geometry.coordinates));
+    NCR_BOUNDS = { minlatitude:minLat, maxlatitude:maxLat, minlongitude:minLon, maxlongitude:maxLon };
+    boundaryCache = { loadedAt: Date.now(), quarter: "PSGC 3Q 2026", regions: regionFeatures, areas: allAreas, ncrAreas, source: "NAMRIA and PSA administrative boundaries via OCHA COD-AB, distributed by Philippines JSON Maps" };
+    console.log(`V1.7 geographic boundaries loaded: ${regionFeatures.length} regions, ${allAreas.length} province/district polygons.`);
+    return boundaryCache;
+  })();
+  try { return await boundaryPromise; }
+  finally { boundaryPromise = null; }
+}
+function locateAdministrativeArea(lon, lat, boundaries) {
+  const area = boundaries.areas.find(a => !a.isNcr && pointInGeometry(lon, lat, a.geometry));
+  if (area) return { region: area.region, province: area.province, regionCode: area.regionCode, provinceCode: area.provinceCode, classification: "inside_administrative_polygon" };
+  const district = boundaries.ncrAreas.find(a => pointInGeometry(lon, lat, a.geometry));
+  if (district) return { region: "National Capital Region", province: district.province, regionCode: district.regionCode, provinceCode: district.provinceCode, classification: "inside_ncr_district_polygon" };
+  return { region: null, province: null, regionCode: null, provinceCode: null, classification: "outside_mapped_land_administrative_boundaries" };
+}
+function buildGeographicIntelligence(features, boundaries) {
+  const regions = new Map(), provinces = new Map();
+  let classified = 0, offshoreOrUnassigned = 0;
+  const enriched = [];
+  for (const feature of features) {
+    const c = getCoordinates(feature);
+    if (!c) { offshoreOrUnassigned++; continue; }
+    const a = locateAdministrativeArea(c.lon, c.lat, boundaries);
+    if (!a.region) { offshoreOrUnassigned++; continue; }
+    classified++;
+    regions.set(a.region, (regions.get(a.region)||0)+1);
+    provinces.set(a.province, (provinces.get(a.province)||0)+1);
+    enriched.push({ id:feature.id, magnitude:getMagnitude(feature), place:feature.properties?.place || "Unknown", time:feature.properties?.time || null, latitude:c.lat, longitude:c.lon, ...a });
+  }
+  return {
+    totalEvents: features.length, classifiedEvents: classified, unclassifiedEvents: features.length-classified,
+    offshoreOrUnassignedEvents: offshoreOrUnassigned,
+    regions: [...regions].map(([region,count])=>({region,count})).sort((a,b)=>b.count-a.count),
+    provinces: [...provinces].map(([province,count])=>({province,count})).sort((a,b)=>b.count-a.count).slice(0,100),
+    regionalCounts: [...regions].map(([region,count])=>({region,count})).sort((a,b)=>b.count-a.count),
+    provinceCounts: [...provinces].map(([province,count])=>({province,count})).sort((a,b)=>b.count-a.count).slice(0,100),
+    boundaryVersion: boundaries.quarter, boundarySource: boundaries.source,
+    classificationNote: "Epicenters are assigned only when their coordinates fall inside a mapped administrative polygon. Offshore or outside-boundary events remain unassigned. Counts are catalog event counts, not earthquake-risk rankings."
+  };
+}
+function buildSpatialClusters(features, radiusKm = 50, windowDays = 7) {
+  const valid = features.map(f => {
+    const c = getCoordinates(f), p=f.properties||{};
+    return c && Number.isFinite(Number(p.time)) ? { feature:f, ...c, time:Number(p.time), mag:getMagnitude(f) } : null;
+  }).filter(Boolean).sort((a,b)=>a.time-b.time);
+  const used = new Set(), clusters = [];
+  for (let i=0;i<valid.length;i++) {
+    if (used.has(i)) continue;
+    const seed=valid[i], members=[i];
+    for (let j=i+1;j<valid.length;j++) {
+      if (valid[j].time-seed.time > windowDays*86400000) break;
+      if (used.has(j)) continue;
+      if (haversineKm(seed.lat,seed.lon,valid[j].lat,valid[j].lon) <= radiusKm) members.push(j);
+    }
+    if (members.length < 3) continue;
+    members.forEach(index=>used.add(index));
+    const points=members.map(index=>valid[index]);
+    const strongest=points.reduce((best,p)=>p.mag!==null && (best===null || p.mag>best.mag)?p:best,null);
+    const lat=points.reduce((s,p)=>s+p.lat,0)/points.length;
+    const lon=points.reduce((s,p)=>s+p.lon,0)/points.length;
+    clusters.push({ eventCount:points.length, strongestMagnitude:strongest?.mag ?? null, strongestEventPlace:strongest?.feature.properties?.place || "Unknown", startTime:Math.min(...points.map(p=>p.time)), endTime:Math.max(...points.map(p=>p.time)), center:{latitude:Number(lat.toFixed(4)),longitude:Number(lon.toFixed(4))}, method:`Seed-based grouping: within ${radiusKm} km and ${windowDays} days; minimum 3 events. Descriptive screening only.` });
+  }
+  return clusters.sort((a,b)=>b.eventCount-a.eventCount).slice(0,50);
+}
+
+
 app.disable("x-powered-by");
 app.use(express.static(path.join(__dirname, "public")));
 
@@ -31,7 +187,7 @@ const REGIONS = {
 
 // Approximate NCR screening envelope.
 // This is NOT an official administrative boundary.
-const NCR_BOUNDS = {
+let NCR_BOUNDS = {
   minlatitude: 14.35,
   maxlatitude: 14.85,
   minlongitude: 120.85,
@@ -321,7 +477,7 @@ const REGION_KEYWORDS = [
       "metro manila", "national capital region",
       "manila", "quezon city", "makati", "pasig",
       "taguig", "mandaluyong", "pasay", "paranaque",
-      "las pinas", "muntinlupa", "marikina",
+           "las pinas", "muntinlupa", "marikina",
       "caloocan", "malabon", "navotas",
       "valenzuela", "pateros", "san juan"
     ]
@@ -399,7 +555,7 @@ const REGION_KEYWORDS = [
   {
     region: "Caraga",
     keywords: [
-      "agusan del norte",
+      "agus an", "agusan del norte",
       "agusan del sur", "dinagat",
       "surigao del norte", "surigao del sur"
     ]
@@ -421,10 +577,9 @@ function classifyRegion(place) {
   const normalized = place.toLowerCase();
 
   for (const item of REGION_KEYWORDS) {
-    if (item.keywords.some(keyword => {
-      const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(^|[^a-z])${escaped}([^a-z]|$)`, "i").test(normalized);
-    })) return item.region;
+    if (item.keywords.some(keyword => normalized.includes(keyword))) {
+      return item.region;
+    }
   }
 
   return "Unclassified";
@@ -555,15 +710,11 @@ function buildHistoricalAnalysis(features) {
 
   return {
     returnedEvents: features.length,
-    averageMagnitude: magnitudes.length ? Number(average(magnitudes).toFixed(2)) : null,
+    averageMagnitude: Number(average(magnitudes).toFixed(2)),
     monthlyCounts,
     magnitudeDistribution: magnitude,
     depthDistribution: depth,
-    frequentPlaces,
-    magnitudeBands: Object.entries(magnitude).map(([band,count]) => ({ band, count })),
-    depthBands: Object.entries(depth).map(([band,count]) => ({ band, count })),
-    mostFrequentCatalogPlaceLabels: frequentPlaces,
-    note: "Counts describe the returned USGS catalog records; they are not forecasts or risk rankings."
+    frequentPlaces
   };
 }
 
@@ -571,89 +722,25 @@ function buildHistoricalAnalysis(features) {
 // SEISMIC PATTERN ANALYSIS
 // ==========================================
 
-function buildPatternAnalysis(features, windowDays, years, minmag) {
-  const now = Date.now();
-  const cutoff = now - windowDays * 86400000;
-  const valid = features.filter(f => Number.isFinite(Number(f.properties?.time)));
-  const recent = valid.filter(f => Number(f.properties.time) >= cutoff);
-  const baseline = valid.filter(f => Number(f.properties.time) < cutoff);
-  const oldest = valid.length ? Math.min(...valid.map(f => Number(f.properties.time))) : now;
-  const baselineDays = Math.max(0, (cutoff - oldest) / 86400000);
-  const expectedCount = baselineDays > 0 ? baseline.length / baselineDays * windowDays : null;
-  const rateRatio = expectedCount > 0 ? recent.length / expectedCount : null;
-
-  let status = "Insufficient baseline data";
-
-  if (baseline.length >= 30 && expectedCount >= 5) {
-    status = rateRatio > 1.5
-      ? "Higher-than-baseline frequency"
-      : rateRatio < 0.7
-        ? "Lower-than-baseline frequency"
-        : "Within baseline range";
-  }
-
-  const recentMags = recent.map(getMagnitude).filter(v => v !== null);
-  const regionCounts = new Map();
-  const baselineRegions = new Map();
-
-  for (const feature of recent) {
-    const region = classifyRegion(feature.properties?.place || "");
-    regionCounts.set(region, (regionCounts.get(region) || 0) + 1);
-  }
-
-  for (const feature of baseline) {
-    const region = classifyRegion(feature.properties?.place || "");
-    baselineRegions.set(region, (baselineRegions.get(region) || 0) + 1);
-  }
-
-  const regionNames = new Set([...regionCounts.keys(), ...baselineRegions.keys()]);
-  const monthly = new Map();
-
-  for (const feature of valid) {
-    const key = getMonthKey(Number(feature.properties.time));
-    monthly.set(key, (monthly.get(key) || 0) + 1);
-  }
-
-  const monthlyCounts = Array.from(monthly.entries())
-    .sort((a,b)=>a[0].localeCompare(b[0]))
-    .map(([month,count])=>({month,label:getMonthLabel(month),count}));
-
-  return {
-    periodYears: years,
-    minimumMagnitude: minmag,
-    windowDays,
-    returnedEvents: valid.length,
-    recentWindowEvents: recent.length,
-    clusterCount: 0,
-    averageRecentMagnitude: recentMags.length
-      ? Number(average(recentMags).toFixed(2))
-      : null,
-    activity: {
-      status,
-      recentCount: recent.length,
-      baselineCount: baseline.length,
-      expectedCount: expectedCount === null ? null : Number(expectedCount.toFixed(2)),
-      rateRatio: rateRatio === null ? null : Number(rateRatio.toFixed(2)),
-      zScore: null,
-      explanation: "This is a simple descriptive rate comparison, not a forecast. The comparison is shown only when the catalog contains a minimum baseline sample."
-    },
-    clusters: [],
-    regionalCounts: Array.from(regionNames)
-      .sort()
-      .map(region=>({
-        region,
-        recentEvents:regionCounts.get(region)||0,
-        baselineEvents:baselineRegions.get(region)||0
-      })),
-    monthlyCounts,
-    limitations: [
-      "This analysis is descriptive and is not an earthquake prediction.",
-      "USGS catalog completeness and reporting practices can affect event counts.",
-      "Regional groupings are based on textual USGS place descriptions and are approximate, not verified administrative assignments.",
-      "No cluster detection is performed in this release.",
-      "A change in earthquake frequency does not establish that a larger earthquake is imminent."
-    ]
-  };
+function buildPatternAnalysis(features, windowDays, boundaries = null) {
+  const now=Date.now(), cutoff=now-windowDays*86400000;
+  const recent=features.filter(f=>Number(f.properties?.time)>=cutoff);
+  const baseline=features.filter(f=>Number(f.properties?.time)<cutoff);
+  const oldest=features.length?Math.min(...features.map(f=>Number(f.properties?.time)||now)):now;
+  const baselineDays=Math.max(0,(cutoff-oldest)/86400000);
+  const expectedRecent=baselineDays>0?baseline.length/baselineDays*windowDays:null;
+  const ratio=expectedRecent>0?recent.length/expectedRecent:null;
+  let status="Insufficient baseline data";
+  if(baseline.length>=30 && expectedRecent>=5) status=ratio>1.5?"Higher-than-baseline frequency":ratio<0.7?"Lower-than-baseline frequency":"Within baseline range";
+  const recentMags=recent.map(getMagnitude).filter(v=>v!==null);
+  const regionCounts=new Map(), baselineRegions=new Map();
+  for(const f of recent){const c=getCoordinates(f);const a=boundaries&&c?locateAdministrativeArea(c.lon,c.lat,boundaries):null;const key=a?.region||"Offshore / unassigned";regionCounts.set(key,(regionCounts.get(key)||0)+1);}
+  for(const f of baseline){const c=getCoordinates(f);const a=boundaries&&c?locateAdministrativeArea(c.lon,c.lat,boundaries):null;const key=a?.region||"Offshore / unassigned";baselineRegions.set(key,(baselineRegions.get(key)||0)+1);}
+  const monthly=new Map();for(const f of features){const t=Number(f.properties?.time);if(t){const k=getMonthKey(t);monthly.set(k,(monthly.get(k)||0)+1);}}
+  const monthlyCounts=[...monthly].sort((a,b)=>a[0].localeCompare(b[0])).map(([month,count])=>({month,label:getMonthLabel(month),count}));
+  const clusters=buildSpatialClusters(recent,50,7);
+  const regionalCounts=[...new Set([...regionCounts.keys(),...baselineRegions.keys()])].map(region=>({region,recentEvents:regionCounts.get(region)||0,baselineEvents:baselineRegions.get(region)||0})).sort((a,b)=>b.recentEvents-a.recentEvents);
+  return {periodYears:null,minimumMagnitude:null,windowDays,returnedEvents:features.length,recentWindowEvents:recent.length,clusterCount:clusters.length,averageRecentMagnitude:recentMags.length?Number(average(recentMags).toFixed(2)):null,activity:{status,recentCount:recent.length,baselineCount:baseline.length,expectedCount:expectedRecent===null?null:Number(expectedRecent.toFixed(2)),rateRatio:ratio===null?null:Number(ratio.toFixed(2)),zScore:null,explanation:"Descriptive catalog-rate comparison only. A higher count does not predict a future earthquake."},clusters,regionalCounts,monthlyCounts,limitations:["Cluster screening groups recorded epicenters within 50 km and 7 days, with at least 3 events; it is not a forecast.","Clusters are seed-based screening groups and may overlap geologically meaningful structures imperfectly.","Regional assignments use mapped administrative polygons; offshore events remain unassigned.","USGS catalog completeness, magnitude thresholds and reporting practices affect counts.","An increase in recorded activity does not establish that a larger earthquake is imminent."]};
 }
 
 // ==========================================
@@ -765,9 +852,7 @@ function buildNcrAnalysis(features) {
 
   return {
     totalEvents: events.length,
-    averageMagnitude: magnitudes.length
-      ? Number(average(magnitudes).toFixed(2))
-      : null,
+    averageMagnitude: Number(average(magnitudes).toFixed(2)),
     latestEvent: events[0] || null,
     events,
     monthlyCounts: Array.from(monthly.entries())
@@ -843,7 +928,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.6.1",
+    version: "1.7.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -871,8 +956,7 @@ app.get("/api/earthquakes", async (req, res) => {
 
     const key = `live:${days}:${minmag}`;
     const cached = getCached(key);
-
-    if (cached) {
+        if (cached) {
       return res.json({
         ...cached,
         cached: true
@@ -1010,12 +1094,10 @@ app.get("/api/patterns", async (req, res) => {
       timeoutMs: 60000
     });
 
-    const analysis = buildPatternAnalysis(
-      result.data.features,
-      windowDays,
-      years,
-      minmag
-    );
+    const boundaries = await loadBoundaryData();
+    const analysis = buildPatternAnalysis(result.data.features, windowDays, boundaries);
+    analysis.periodYears = years;
+    analysis.minimumMagnitude = minmag;
 
     const payload = {
       source: result.source,
@@ -1178,9 +1260,7 @@ app.get("/api/summary", async (req, res) => {
       periodDays: days,
       minimumMagnitude: minmag,
       returnedEvents: features.length,
-      averageMagnitude: magnitudes.length
-        ? Number(average(magnitudes).toFixed(2))
-        : null,
+      averageMagnitude: Number(average(magnitudes).toFixed(2)),
       largestMagnitude: largest
         ? getMagnitude(largest)
         : null,
@@ -1208,86 +1288,29 @@ app.get("/api/summary", async (req, res) => {
 // API: NCR EARTHQUAKE MONITORING
 // ==========================================
 
-app.get("/api/ncr", async (req, res) => {
+app.get("/api/ncr", async (req,res)=>{
   try {
-    const days = validDays(req.query.days);
-    const minmag = validMagnitude(req.query.minmag, 0);
-
-    const end = new Date();
-    const start = new Date(end.getTime() - days * 86400000);
-
-    const key = `ncr:${days}:${minmag}`;
-    const cached = getCached(key);
-
-    if (cached) {
-      return res.json({
-        ...cached,
-        cached: true
-      });
+    const days=validDays(req.query.days), minmag=validMagnitude(req.query.minmag,0);
+    const boundaries=await loadBoundaryData();
+    const end=new Date(), start=new Date(end.getTime()-days*86400000);
+    const key=`ncr-v17:${days}:${minmag}`, cached=getCached(key);
+    if(cached) return res.json({...cached,cached:true});
+    const result=await fetchCatalog({start,end,minmag,region:"ncr",limit:20000});
+    const events=[];
+    for(const feature of result.data.features){
+      const c=getCoordinates(feature); if(!c) continue;
+      const district=boundaries.ncrAreas.find(a=>pointInGeometry(c.lon,c.lat,a.geometry));
+      if(!district) continue;
+      const p=feature.properties||{};
+      events.push({type:"Feature",id:feature.id,geometry:feature.geometry,properties:{...p,ncrNearestCity:{name:district.province,distanceKm:null},ncrDistrict:district.province,administrativeMatch:"inside_ncr_district_polygon"}});
     }
-
-    const result = await fetchCatalog({
-      start,
-      end,
-      minmag,
-      region: "ncr",
-      limit: 20000
-    });
-
-    const analysis = buildNcrAnalysis(
-      result.data.features
-    );
-
-    const payload = {
-      source: result.source,
-      generatedAt: new Date().toISOString(),
-      periodDays: days,
-      minimumMagnitude: minmag,
-      returnedEvents: analysis.totalEvents,
-      responseLimit: result.responseLimit,
-      mayBeCapped: result.mayBeCapped,
-      geographicBounds: NCR_BOUNDS,
-      days,
-      analysis,
-      features: analysis.events.map(event => ({
-        type: "Feature",
-        id: event.id,
-        geometry: {
-          type: "Point",
-          coordinates: [
-            event.longitude,
-            event.latitude,
-            event.depthKm
-          ]
-        },
-        properties: {
-          mag: event.magnitude,
-          place: event.place,
-          time: event.time,
-          updated: event.updated,
-          url: event.url,
-          ncrNearestCity: {
-            name: event.nearestNcrCity,
-            distanceKm: event.estimatedDistanceKm
-          }
-        }
-      }))
-    };
-
-    setCached(key, payload, NCR_CACHE_TTL_MS);
-
-    res.json({
-      ...payload,
-      cached: false
-    });
-  } catch (error) {
-    console.error("NCR API error:", error.message);
-
-    res.status(502).json({
-      error: "Unable to retrieve NCR earthquake data.",
-      details: error.message
-    });
-  }
+    events.sort((a,b)=>(b.properties.time||0)-(a.properties.time||0));
+    const mags=events.map(f=>Number(f.properties.mag)).filter(Number.isFinite);
+    const monthly=new Map(); for(const f of events){if(f.properties.time){const k=getMonthKey(f.properties.time);monthly.set(k,(monthly.get(k)||0)+1);}}
+    const analysis={totalEvents:events.length,averageMagnitude:mags.length?Number(average(mags).toFixed(2)):null,latestEvent:events[0]||null,events:events.map(f=>({id:f.id,magnitude:f.properties.mag,place:f.properties.place,time:f.properties.time,updated:f.properties.updated,url:f.properties.url,depthKm:f.geometry.coordinates[2],latitude:f.geometry.coordinates[1],longitude:f.geometry.coordinates[0],nearestNcrCity:f.properties.ncrDistrict,estimatedDistanceKm:null})),monthlyCounts:[...monthly].sort((a,b)=>a[0].localeCompare(b[0])).map(([month,count])=>({month,label:getMonthLabel(month),count})),geographicNote:"NCR screening uses the PSGC 3Q 2026 administrative district polygons. The district label identifies the polygon containing the epicenter; it does not mean the earthquake source or impact is confined to that district."};
+    const payload={source:result.source,generatedAt:new Date().toISOString(),periodDays:days,minimumMagnitude:minmag,returnedEvents:events.length,responseLimit:result.responseLimit,mayBeCapped:result.mayBeCapped,geographicBounds:NCR_BOUNDS,boundaryVersion:boundaries.quarter,boundarySource:boundaries.source,days,analysis,features:events};
+    setCached(key,payload,NCR_CACHE_TTL_MS); res.json({...payload,cached:false});
+  } catch(error){console.error("V1.7 NCR error:",error);res.status(503).json({error:"NCR geographic screening is temporarily unavailable.",details:error.message});}
 });
 
 // ==========================================
@@ -1296,69 +1319,18 @@ app.get("/api/ncr", async (req, res) => {
 
 app.get("/api/intelligence", async (req, res) => {
   try {
-    const years = validYears(req.query.years, 5);
-    const minmag = validMagnitude(req.query.minmag, 2.5);
-
-    const end = new Date();
-    const start = new Date(end);
-
-    start.setUTCFullYear(start.getUTCFullYear() - years);
-
-    const key = `intelligence:${years}:${minmag}`;
-    const cached = getCached(key);
-
-    if (cached) {
-      return res.json({
-        ...cached,
-        cached: true
-      });
-    }
-
-    const result = await fetchCatalog({
-      start,
-      end,
-      minmag,
-      region: "philippines",
-      limit: 20000,
-      timeoutMs: 60000
-    });
-
-    const analysis = buildIntelligence(
-      result.data.features
-    );
-
-    const payload = {
-      source: result.source,
-      generatedAt: new Date().toISOString(),
-      periodYears: years,
-      minimumMagnitude: minmag,
-      responseLimit: result.responseLimit,
-      returnedEvents: result.data.features.length,
-      mayBeCapped: result.mayBeCapped,
-      analysis,
-      regionalCounts: analysis.regions,
-      provinceCounts: analysis.provinces,
-      classificationNote: analysis.classificationNote
-    };
-
-    setCached(
-      key,
-      payload,
-      INTELLIGENCE_CACHE_TTL_MS
-    );
-
-    res.json({
-      ...payload,
-      cached: false
-    });
-  } catch (error) {
-    console.error("Intelligence API error:", error.message);
-
-    res.status(502).json({
-      error: "Unable to retrieve Philippine intelligence data.",
-      details: error.message
-    });
-  }
+    const years=validYears(req.query.years,5), minmag=validMagnitude(req.query.minmag,2.5);
+    const end=new Date(), start=new Date(end); start.setUTCFullYear(start.getUTCFullYear()-years);
+    const key=`intelligence-v17:${years}:${minmag}`, cached=getCached(key);
+    if(cached) return res.json({...cached,cached:true});
+    const [boundaries,result]=await Promise.all([
+      loadBoundaryData(),
+      fetchCatalog({start,end,minmag,region:"philippines",limit:20000,timeoutMs:60000})
+    ]);
+    const analysis=buildGeographicIntelligence(result.data.features,boundaries);
+    const payload={source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,responseLimit:result.responseLimit,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,analysis,regionalCounts:analysis.regionalCounts,provinceCounts:analysis.provinceCounts,boundaryVersion:analysis.boundaryVersion,boundarySource:analysis.boundarySource,classificationNote:analysis.classificationNote};
+    setCached(key,payload,INTELLIGENCE_CACHE_TTL_MS); res.json({...payload,cached:false});
+  } catch(error) { console.error("V1.7 intelligence error:",error); res.status(503).json({error:"Geographic intelligence is temporarily unavailable because boundary data could not be loaded.",details:error.message,boundarySource:"Philippines JSON Maps / NAMRIA / PSA / OCHA COD-AB"}); }
 });
 
 // ==========================================
@@ -1387,11 +1359,10 @@ app.get("/api/export.csv", async (req, res) => {
     let features = result.data.features;
 
     if (region === "ncr") {
+      const boundaries = await loadBoundaryData();
       features = features.filter(feature => {
         const coordinates = getCoordinates(feature);
-
-        return coordinates &&
-          inNcrBounds(coordinates.lat, coordinates.lon);
+        return coordinates && boundaries.ncrAreas.some(area => pointInGeometry(coordinates.lon, coordinates.lat, area.geometry));
       });
     }
 
@@ -1444,6 +1415,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.6.1 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.7.0 running on port ${PORT}`
   );
 });
