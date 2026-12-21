@@ -1,4 +1,3 @@
-
 const express = require("express");
 const path = require("path");
 
@@ -400,7 +399,7 @@ const REGION_KEYWORDS = [
   {
     region: "Caraga",
     keywords: [
-      "agus an", "agusan del norte",
+      "agusan del norte",
       "agusan del sur", "dinagat",
       "surigao del norte", "surigao del sur"
     ]
@@ -422,9 +421,10 @@ function classifyRegion(place) {
   const normalized = place.toLowerCase();
 
   for (const item of REGION_KEYWORDS) {
-    if (item.keywords.some(keyword => normalized.includes(keyword))) {
-      return item.region;
-    }
+    if (item.keywords.some(keyword => {
+      const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(^|[^a-z])${escaped}([^a-z]|$)`, "i").test(normalized);
+    })) return item.region;
   }
 
   return "Unclassified";
@@ -555,11 +555,15 @@ function buildHistoricalAnalysis(features) {
 
   return {
     returnedEvents: features.length,
-    averageMagnitude: Number(average(magnitudes).toFixed(2)),
+    averageMagnitude: magnitudes.length ? Number(average(magnitudes).toFixed(2)) : null,
     monthlyCounts,
     magnitudeDistribution: magnitude,
     depthDistribution: depth,
-    frequentPlaces
+    frequentPlaces,
+    magnitudeBands: Object.entries(magnitude).map(([band,count]) => ({ band, count })),
+    depthBands: Object.entries(depth).map(([band,count]) => ({ band, count })),
+    mostFrequentCatalogPlaceLabels: frequentPlaces,
+    note: "Counts describe the returned USGS catalog records; they are not forecasts or risk rankings."
   };
 }
 
@@ -567,84 +571,86 @@ function buildHistoricalAnalysis(features) {
 // SEISMIC PATTERN ANALYSIS
 // ==========================================
 
-function buildPatternAnalysis(features, windowDays) {
+function buildPatternAnalysis(features, windowDays, years, minmag) {
   const now = Date.now();
   const cutoff = now - windowDays * 86400000;
+  const valid = features.filter(f => Number.isFinite(Number(f.properties?.time)));
+  const recent = valid.filter(f => Number(f.properties.time) >= cutoff);
+  const baseline = valid.filter(f => Number(f.properties.time) < cutoff);
+  const oldest = valid.length ? Math.min(...valid.map(f => Number(f.properties.time))) : now;
+  const baselineDays = Math.max(0, (cutoff - oldest) / 86400000);
+  const expectedCount = baselineDays > 0 ? baseline.length / baselineDays * windowDays : null;
+  const rateRatio = expectedCount > 0 ? recent.length / expectedCount : null;
 
-  const recent = features.filter(feature =>
-    Number(feature.properties?.time) >= cutoff
-  );
+  let status = "Insufficient baseline data";
 
-  const baseline = features.filter(feature =>
-    Number(feature.properties?.time) < cutoff
-  );
-
-  const baselineDays = Math.max(
-    1,
-    (now - Math.min(
-      ...features.map(f => Number(f.properties?.time) || now)
-    )) / 86400000 - windowDays
-  );
-
-  const expectedRecent =
-    baseline.length / baselineDays * windowDays;
-
-  const ratio = expectedRecent > 0
-    ? recent.length / expectedRecent
-    : 0;
-
-  let activity = "Within baseline range";
-
-  if (ratio > 1.5) activity = "Higher-than-baseline frequency";
-  else if (ratio < 0.7) activity = "Lower-than-baseline frequency";
-
-  const regionalCounts = new Map();
-
-  for (const feature of recent) {
-    const place = feature.properties?.place || "";
-    const region = classifyRegion(place);
-    regionalCounts.set(
-      region,
-      (regionalCounts.get(region) || 0) + 1
-    );
+  if (baseline.length >= 30 && expectedCount >= 5) {
+    status = rateRatio > 1.5
+      ? "Higher-than-baseline frequency"
+      : rateRatio < 0.7
+        ? "Lower-than-baseline frequency"
+        : "Within baseline range";
   }
 
+  const recentMags = recent.map(getMagnitude).filter(v => v !== null);
+  const regionCounts = new Map();
+  const baselineRegions = new Map();
+
+  for (const feature of recent) {
+    const region = classifyRegion(feature.properties?.place || "");
+    regionCounts.set(region, (regionCounts.get(region) || 0) + 1);
+  }
+
+  for (const feature of baseline) {
+    const region = classifyRegion(feature.properties?.place || "");
+    baselineRegions.set(region, (baselineRegions.get(region) || 0) + 1);
+  }
+
+  const regionNames = new Set([...regionCounts.keys(), ...baselineRegions.keys()]);
   const monthly = new Map();
 
-  for (const feature of features) {
-    const timestamp = Number(feature.properties?.time);
-
-    if (!timestamp) continue;
-
-    const key = getMonthKey(timestamp);
+  for (const feature of valid) {
+    const key = getMonthKey(Number(feature.properties.time));
     monthly.set(key, (monthly.get(key) || 0) + 1);
   }
 
   const monthlyCounts = Array.from(monthly.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([month, count]) => ({
-      month,
-      label: getMonthLabel(month),
-      count
-    }));
+    .sort((a,b)=>a[0].localeCompare(b[0]))
+    .map(([month,count])=>({month,label:getMonthLabel(month),count}));
 
   return {
+    periodYears: years,
+    minimumMagnitude: minmag,
+    windowDays,
+    returnedEvents: valid.length,
+    recentWindowEvents: recent.length,
+    clusterCount: 0,
+    averageRecentMagnitude: recentMags.length
+      ? Number(average(recentMags).toFixed(2))
+      : null,
     activity: {
-      label: activity,
-      recentEvents: recent.length,
-      baselineEvents: baseline.length,
-      expectedRecent: Number(expectedRecent.toFixed(2)),
-      ratio: Number(ratio.toFixed(2))
+      status,
+      recentCount: recent.length,
+      baselineCount: baseline.length,
+      expectedCount: expectedCount === null ? null : Number(expectedCount.toFixed(2)),
+      rateRatio: rateRatio === null ? null : Number(rateRatio.toFixed(2)),
+      zScore: null,
+      explanation: "This is a simple descriptive rate comparison, not a forecast. The comparison is shown only when the catalog contains a minimum baseline sample."
     },
     clusters: [],
-    regionalCounts: Array.from(regionalCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([region, count]) => ({ region, count })),
+    regionalCounts: Array.from(regionNames)
+      .sort()
+      .map(region=>({
+        region,
+        recentEvents:regionCounts.get(region)||0,
+        baselineEvents:baselineRegions.get(region)||0
+      })),
     monthlyCounts,
     limitations: [
       "This analysis is descriptive and is not an earthquake prediction.",
       "USGS catalog completeness and reporting practices can affect event counts.",
-      "Regional groupings are based on textual place descriptions and are approximate.",
+      "Regional groupings are based on textual USGS place descriptions and are approximate, not verified administrative assignments.",
+      "No cluster detection is performed in this release.",
       "A change in earthquake frequency does not establish that a larger earthquake is imminent."
     ]
   };
@@ -759,7 +765,9 @@ function buildNcrAnalysis(features) {
 
   return {
     totalEvents: events.length,
-    averageMagnitude: Number(average(magnitudes).toFixed(2)),
+    averageMagnitude: magnitudes.length
+      ? Number(average(magnitudes).toFixed(2))
+      : null,
     latestEvent: events[0] || null,
     events,
     monthlyCounts: Array.from(monthly.entries())
@@ -835,7 +843,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.6.0",
+    version: "1.6.1",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1004,7 +1012,9 @@ app.get("/api/patterns", async (req, res) => {
 
     const analysis = buildPatternAnalysis(
       result.data.features,
-      windowDays
+      windowDays,
+      years,
+      minmag
     );
 
     const payload = {
@@ -1168,7 +1178,9 @@ app.get("/api/summary", async (req, res) => {
       periodDays: days,
       minimumMagnitude: minmag,
       returnedEvents: features.length,
-      averageMagnitude: Number(average(magnitudes).toFixed(2)),
+      averageMagnitude: magnitudes.length
+        ? Number(average(magnitudes).toFixed(2))
+        : null,
       largestMagnitude: largest
         ? getMagnitude(largest)
         : null,
@@ -1235,7 +1247,31 @@ app.get("/api/ncr", async (req, res) => {
       responseLimit: result.responseLimit,
       mayBeCapped: result.mayBeCapped,
       geographicBounds: NCR_BOUNDS,
-      analysis
+      days,
+      analysis,
+      features: analysis.events.map(event => ({
+        type: "Feature",
+        id: event.id,
+        geometry: {
+          type: "Point",
+          coordinates: [
+            event.longitude,
+            event.latitude,
+            event.depthKm
+          ]
+        },
+        properties: {
+          mag: event.magnitude,
+          place: event.place,
+          time: event.time,
+          updated: event.updated,
+          url: event.url,
+          ncrNearestCity: {
+            name: event.nearestNcrCity,
+            distanceKm: event.estimatedDistanceKm
+          }
+        }
+      }))
     };
 
     setCached(key, payload, NCR_CACHE_TTL_MS);
@@ -1299,7 +1335,10 @@ app.get("/api/intelligence", async (req, res) => {
       responseLimit: result.responseLimit,
       returnedEvents: result.data.features.length,
       mayBeCapped: result.mayBeCapped,
-      analysis
+      analysis,
+      regionalCounts: analysis.regions,
+      provinceCounts: analysis.provinces,
+      classificationNote: analysis.classificationNote
     };
 
     setCached(
@@ -1405,6 +1444,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.6 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.6.1 running on port ${PORT}`
   );
 });
