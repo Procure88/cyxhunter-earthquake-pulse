@@ -15,7 +15,7 @@
     body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif}
     header{padding:22px max(20px,calc((100vw - 1400px)/2));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:#0d1728}
     .brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#1a9c92,#2468a9);display:grid;place-items:center;font-size:22px;font-weight:800}
-    h1{font-size:19px;margin:0 0 4px}.sub{color:var(--muted);font-size:12px}.status{font-size:12px;color:#7de0c6}
+    h1{font-size:19px;margin:0 0 4px}.sub{color:var(--muted);font-size:12px}.status-wrap{text-align:right}.status{font-size:12px;color:#7de0c6}.author-credit{font-size:10px;color:var(--muted);margin-top:5px;letter-spacing:.02em}
     main{max-width:1400px;margin:auto;padding:22px 20px 44px}
     .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
     select,button{background:var(--panel2);color:var(--text);border:1px solid var(--line);padding:10px 12px;border-radius:9px;font:inherit;font-size:13px}
@@ -67,7 +67,7 @@
 <body>
 <header>
   <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE</h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
-  <div class="status">● DATA MONITORING ONLINE</div>
+  <div class="status-wrap"><div class="status">● DATA MONITORING ONLINE</div><div class="author-credit">Developed by Mark Louie Dolot</div></div>
 </header>
 <main>
   <div class="toolbar">
@@ -216,6 +216,10 @@
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
+  // Keep density colors beneath event markers so both layers remain readable.
+  map.createPane("heatmapPane");
+  map.getPane("heatmapPane").style.zIndex = 350;
+  map.getPane("heatmapPane").style.pointerEvents = "none";
   const canvasRenderer = L.canvas({ padding: 0.5 });
   const markers = L.layerGroup().addTo(map);
   const timelineMarkers = L.layerGroup();
@@ -242,18 +246,19 @@
     }
     if (activeHeatPoints.length && typeof L.heatLayer === "function") {
       heatLayer = L.heatLayer(activeHeatPoints, {
-        radius: 34,
-        blur: 26,
+        pane: "heatmapPane",
+        radius: 48,
+        blur: 38,
         maxZoom: 10,
         max: 1,
-        minOpacity: 0.38,
-        gradient: {0.15:"#2b83ba",0.35:"#abdda4",0.55:"#ffffbf",0.75:"#fdae61",1:"#d7191c"}
+        minOpacity: 0.48,
+        gradient: {0.10:"#2166ac",0.30:"#67a9cf",0.50:"#f7f7a1",0.70:"#fdae61",1:"#d73027"}
       });
       if (heatmapVisible) heatLayer.addTo(map);
     }
     $("heatmapHelp").textContent = heatmapVisible
       ? `Heatmap on · ${activeHeatPoints.length.toLocaleString()} recorded epicenters represented. Red areas indicate higher concentration in this selected dataset, not higher earthquake risk.`
-      : "Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.";
+      : "Heatmap is off. Turn it on to view recorded-event concentration. Warm colors show more nearby catalog events, not greater hazard or a prediction.";
   }
   function resetMapView() {
     if ($("region").value === "world") {
@@ -478,7 +483,7 @@
     $("toggleHeatmap").textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
     $("heatmapHelp").textContent = heatmapVisible
       ? `Heatmap on · ${activeHeatPoints.length.toLocaleString()} recorded epicenters represented. Red areas indicate higher concentration in this selected dataset, not higher earthquake risk.`
-      : "Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.";
+      : "Heatmap is off. Turn it on to view recorded-event concentration. Warm colors show more nearby catalog events, not greater hazard or a prediction.";
   }
 
   function startTimelinePlayback() {
