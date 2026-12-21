@@ -140,7 +140,7 @@ async function loadBoundaryData(force = false) {
       unmatchedParentCodes,
       source: "NAMRIA and PSA administrative boundaries via OCHA COD-AB, distributed by Philippines JSON Maps"
     };
-    console.log(`V1.7.1 geographic boundaries loaded: ${regionLookup.size} regions, ${allAreas.length} province/district polygons, ${unmatchedParentCodes.length} unmatched parent codes.`);
+    console.log(`V1.7.2 geographic boundaries loaded: ${regionLookup.size} regions, ${allAreas.length} province/district polygons, ${unmatchedParentCodes.length} unmatched parent codes.`);
     return boundaryCache;
   })();
   try { return await boundaryPromise; }
@@ -817,7 +817,7 @@ function buildHistoricalAnalysis(features) {
 // SEISMIC PATTERN ANALYSIS
 // ==========================================
 
-function buildPatternAnalysis(features, windowDays, boundaries = null) {
+function buildPatternAnalysis(features, windowDays, boundaries = null, periodDays = null) {
   const now = Date.now();
   const recentStart = now - windowDays * 86400000;
   const previousStart = now - 2 * windowDays * 86400000;
@@ -829,7 +829,13 @@ function buildPatternAnalysis(features, windowDays, boundaries = null) {
   let status = "Insufficient comparison data";
   if (previous.length >= 5) status = rateRatio > 1.5 ? "Higher than previous equal-length window" : rateRatio < 0.7 ? "Lower than previous equal-length window" : "Similar to previous equal-length window";
 
-  const longTermDays = Math.max(0, (now - previousStart) / 86400000);
+  // The long-term rate excludes BOTH comparison windows. The previous
+  // implementation accidentally used the elapsed time since the start of
+  // the previous window (about 30-60 days), producing an inflated rate.
+  const requestedPeriodDays = Number.isFinite(Number(periodDays)) && Number(periodDays) > 0
+    ? Number(periodDays)
+    : Math.max(0, (now - Math.min(...validTimed.map(f => Number(f.properties.time)))) / 86400000);
+  const longTermDays = Math.max(0, requestedPeriodDays - (2 * windowDays));
   const longTermEvents = validTimed.filter(f => Number(f.properties.time) < previousStart).length;
   const longTermDailyRate = longTermDays > 0 ? longTermEvents / longTermDays : null;
 
@@ -875,7 +881,8 @@ function buildPatternAnalysis(features, windowDays, boundaries = null) {
       longTermDailyRate:longTermDailyRate===null?null:Number(longTermDailyRate.toFixed(3)),
       longTermEvents,
       longTermDays:Number(longTermDays.toFixed(1)),
-      explanation:"Descriptive comparison of catalog counts in two adjacent equal-length windows. It is not an earthquake forecast or prediction."
+      longTermRateMethod:"Events before the two comparison windows divided by the requested historical period days minus both comparison windows.",
+      explanation:"Descriptive comparison of catalog counts in two adjacent equal-length windows. The long-term daily rate uses only the earlier portion of the requested historical period and excludes both comparison windows. It is not an earthquake forecast or prediction."
     },
     clusters, regionalCounts, monthlyCounts, monthlyEventCount, eventsWithoutTimestamp,
     limitations:[
@@ -1072,7 +1079,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.1",
+    version: "1.7.2",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1219,7 +1226,7 @@ app.get("/api/patterns", async (req, res) => {
 
     start.setUTCFullYear(start.getUTCFullYear() - years);
 
-    const key = `patterns-v171:${years}:${minmag}:${windowDays}`;
+    const key = `patterns-v172:${years}:${minmag}:${windowDays}`;
     const cached = getCached(key);
 
     if (cached) {
@@ -1239,7 +1246,8 @@ app.get("/api/patterns", async (req, res) => {
     });
 
     const boundaries = await loadBoundaryData();
-    const analysis = buildPatternAnalysis(result.data.features, windowDays, boundaries);
+    const periodDays = (end.getTime() - start.getTime()) / 86400000;
+    const analysis = buildPatternAnalysis(result.data.features, windowDays, boundaries, periodDays);
     analysis.periodYears = years;
     analysis.minimumMagnitude = minmag;
 
@@ -1432,29 +1440,125 @@ app.get("/api/summary", async (req, res) => {
 // API: NCR EARTHQUAKE MONITORING
 // ==========================================
 
-app.get("/api/ncr", async (req,res)=>{
+app.get("/api/ncr", async (req, res) => {
   try {
-    const days=validDays(req.query.days), minmag=validMagnitude(req.query.minmag,0);
-    const boundaries=await loadBoundaryData();
-    const end=new Date(), start=new Date(end.getTime()-days*86400000);
-    const key=`ncr-v171:${days}:${minmag}`, cached=getCached(key);
-    if(cached) return res.json({...cached,cached:true});
-    const result=await fetchCatalog({start,end,minmag,region:"ncr",limit:20000});
-    const events=[];
-    for(const feature of result.data.features){
-      const c=getCoordinates(feature); if(!c) continue;
-      const district=boundaries.ncrAreas.find(a=>pointInGeometry(c.lon,c.lat,a.geometry));
-      if(!district) continue;
-      const p=feature.properties||{};
-      events.push({type:"Feature",id:feature.id,geometry:feature.geometry,properties:{...p,ncrNearestCity:{name:district.province,distanceKm:null,labelType:"district, not nearest city"},ncrDistrict:district.province,administrativeMatch:"inside_ncr_district_polygon"}});
+    const days = validDays(req.query.days);
+    const minmag = validMagnitude(req.query.minmag, 0);
+    const boundaries = await loadBoundaryData();
+    const end = new Date();
+    const start = new Date(end.getTime() - days * 86400000);
+    const key = `ncr-v172:${days}:${minmag}`;
+    const cached = getCached(key);
+    if (cached) return res.json({ ...cached, cached: true });
+
+    const result = await fetchCatalog({
+      start, end, minmag, region: "ncr", limit: 20000
+    });
+
+    const districtCounts = new Map(
+      boundaries.ncrAreas.map(area => [area.province, 0])
+    );
+    const events = [];
+    let screenedEventsWithinBounds = 0;
+    let eventsOutsideNcrDistrictPolygons = 0;
+
+    for (const feature of result.data.features) {
+      const coordinates = getCoordinates(feature);
+      if (!coordinates) continue;
+      screenedEventsWithinBounds++;
+      const district = boundaries.ncrAreas.find(area =>
+        pointInGeometry(coordinates.lon, coordinates.lat, area.geometry)
+      );
+      if (!district) {
+        eventsOutsideNcrDistrictPolygons++;
+        continue;
+      }
+
+      districtCounts.set(district.province, (districtCounts.get(district.province) || 0) + 1);
+      const properties = feature.properties || {};
+      events.push({
+        type: "Feature",
+        id: feature.id,
+        geometry: feature.geometry,
+        properties: {
+          ...properties,
+          ncrNearestCity: {
+            name: district.province,
+            distanceKm: null,
+            labelType: "district, not nearest city"
+          },
+          ncrDistrict: district.province,
+          administrativeMatch: "inside_ncr_district_polygon"
+        }
+      });
     }
-    events.sort((a,b)=>(b.properties.time||0)-(a.properties.time||0));
-    const mags=events.map(f=>Number(f.properties.mag)).filter(Number.isFinite);
-    const monthly=new Map(); for(const f of events){if(f.properties.time){const k=getMonthKey(f.properties.time);monthly.set(k,(monthly.get(k)||0)+1);}}
-    const analysis={totalEvents:events.length,averageMagnitude:mags.length?Number(average(mags).toFixed(2)):null,latestEvent:events[0]||null,events:events.map(f=>({id:f.id,magnitude:f.properties.mag,place:f.properties.place,time:f.properties.time,updated:f.properties.updated,url:f.properties.url,depthKm:f.geometry.coordinates[2],latitude:f.geometry.coordinates[1],longitude:f.geometry.coordinates[0],nearestNcrCity:f.properties.ncrDistrict,ncrDistrict:f.properties.ncrDistrict,estimatedDistanceKm:null})),monthlyCounts:[...monthly].sort((a,b)=>a[0].localeCompare(b[0])).map(([month,count])=>({month,label:getMonthLabel(month),count})),geographicNote:"NCR screening uses the PSGC 3Q 2026 administrative district polygons. The district label identifies the polygon containing the epicenter; it does not mean the earthquake source or impact is confined to that district."};
-    const payload={source:result.source,generatedAt:new Date().toISOString(),periodDays:days,minimumMagnitude:minmag,returnedEvents:events.length,responseLimit:result.responseLimit,mayBeCapped:result.mayBeCapped,geographicBounds:NCR_BOUNDS,boundaryVersion:boundaries.quarter,boundarySource:boundaries.source,days,analysis,features:events};
-    setCached(key,payload,NCR_CACHE_TTL_MS); res.json({...payload,cached:false});
-  } catch(error){console.error("V1.7 NCR error:",error);res.status(503).json({error:"NCR geographic screening is temporarily unavailable.",details:error.message});}
+
+    events.sort((a, b) => (b.properties.time || 0) - (a.properties.time || 0));
+    const magnitudes = events.map(feature => Number(feature.properties.mag)).filter(Number.isFinite);
+    const monthly = new Map();
+    for (const feature of events) {
+      const timestamp = feature.properties.time;
+      if (Number.isFinite(Number(timestamp))) {
+        const month = getMonthKey(Number(timestamp));
+        monthly.set(month, (monthly.get(month) || 0) + 1);
+      }
+    }
+
+    const districtCountsList = [...districtCounts.entries()]
+      .map(([district, count]) => ({ district, count }))
+      .sort((a, b) => a.district.localeCompare(b.district));
+
+    const analysis = {
+      totalEvents: events.length,
+      averageMagnitude: magnitudes.length ? Number(average(magnitudes).toFixed(2)) : null,
+      latestEvent: events[0] || null,
+      events: events.map(feature => ({
+        id: feature.id,
+        magnitude: feature.properties.mag,
+        place: feature.properties.place,
+        time: feature.properties.time,
+        updated: feature.properties.updated,
+        url: feature.properties.url,
+        depthKm: feature.geometry.coordinates[2],
+        latitude: feature.geometry.coordinates[1],
+        longitude: feature.geometry.coordinates[0],
+        nearestNcrCity: feature.properties.ncrDistrict,
+        ncrDistrict: feature.properties.ncrDistrict,
+        estimatedDistanceKm: null
+      })),
+      monthlyCounts: [...monthly.entries()]
+        .sort((a, b) => a[0].localeCompare(b[0]))
+        .map(([month, count]) => ({ month, label: getMonthLabel(month), count })),
+      districtCounts: districtCountsList,
+      screenedEventsWithinBounds,
+      eventsOutsideNcrDistrictPolygons,
+      geographicNote: "NCR district counts include only epicenters inside PSGC 3Q 2026 district polygons. The USGS search first uses the polygons' outer rectangular envelope; events in that envelope but outside an NCR district polygon are counted separately and are not classified as NCR epicenters. A district label identifies the polygon containing the epicenter; it does not mean the earthquake source or impact is confined to that district."
+    };
+
+    const payload = {
+      source: result.source,
+      generatedAt: new Date().toISOString(),
+      periodDays: days,
+      minimumMagnitude: minmag,
+      returnedEvents: events.length,
+      responseLimit: result.responseLimit,
+      mayBeCapped: result.mayBeCapped,
+      geographicBounds: NCR_BOUNDS,
+      boundaryVersion: boundaries.quarter,
+      boundarySource: boundaries.source,
+      days,
+      analysis,
+      features: events
+    };
+    setCached(key, payload, NCR_CACHE_TTL_MS);
+    res.json({ ...payload, cached: false });
+  } catch (error) {
+    console.error("V1.7.2 NCR error:", error);
+    res.status(503).json({
+      error: "NCR geographic screening is temporarily unavailable.",
+      details: error.message
+    });
+  }
 });
 
 // ==========================================
@@ -1559,6 +1663,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.7.1 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.7.2 running on port ${PORT}`
   );
 });
