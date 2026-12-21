@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V1.6</title>
+  <title>Cyxhunter Earthquake Pulse V1.6.1</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -116,15 +116,15 @@
 
 
   <section class="panel intelligence-panel" style="margin-top:14px">
-    <div class="history-head"><div><h2>V1.6 Philippine Earthquake Intelligence Center</h2><div class="hint">Regional and province activity summaries based on USGS catalog place descriptions.</div></div><div class="history-controls"><select id="intelYears"><option value="1">Past 1 year</option><option value="5" selected>Past 5 years</option><option value="10">Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select><select id="intelMinMag"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadIntelligence">Load intelligence</button><button id="exportCsv" type="button">Download CSV</button></div></div>
+    <div class="history-head"><div><h2>V1.6.1 Philippine Earthquake Intelligence Center</h2><div class="hint">Regional and province mentions identified from USGS catalog place descriptions. These are not verified administrative assignments.</div></div><div class="history-controls"><select id="intelYears"><option value="1">Past 1 year</option><option value="5" selected>Past 5 years</option><option value="10">Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select><select id="intelMinMag"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadIntelligence">Load intelligence</button><button id="exportCsv" type="button">Download CSV</button></div></div>
     <div id="intelStatus" class="v14-summary">Load regional and province summaries from the USGS catalog.</div><div id="intelWarning" class="notice" style="display:none;margin:8px 0"></div>
     <div class="pattern-grid"><div class="pattern-subpanel"><h3>Regional recorded activity</h3><div id="intelRegions" class="places-list">Load intelligence to view regional counts.</div></div><div class="pattern-subpanel"><h3>Province mentions in catalog</h3><div id="intelProvinces" class="places-list">Province matches will appear here when identified in USGS place descriptions.</div></div></div>
     <div class="timeline-note">Important: these are counts of recorded USGS events grouped using text in event place descriptions. Offshore events and ambiguous descriptions may be unclassified. These rankings are not earthquake-risk rankings.</div>
   </section>
 
   <section class="panel ncr-panel" style="margin-top:14px">
-    <div class="history-head"><div><h2>V1.6 NCR Earthquake Monitoring</h2><div class="hint">Metro Manila-focused view of recent USGS-recorded earthquakes.</div></div><div class="history-controls"><select id="ncrDays"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select><select id="ncrMinMag"><option value="0">All magnitudes</option><option value="2">M 2.0+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadNcr">Refresh NCR</button></div></div>
-    <div id="ncrStatus" class="v14-summary">NCR monitoring has not been loaded.</div><div id="ncrWarning" class="notice" style="margin:8px 0">The NCR search currently uses an approximate coordinate envelope, not a surveyed administrative boundary. The nearest NCR city is an estimate based on city-center distance. USGS may have limited local coverage; check PHIVOLCS for official Philippine bulletins.</div>
+    <div class="history-head"><div><h2>V1.6.1 NCR Earthquake Monitoring</h2><div class="hint">Metro Manila-focused view of recent USGS-recorded earthquakes.</div></div><div class="history-controls"><select id="ncrDays"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select><select id="ncrMinMag"><option value="0">All magnitudes</option><option value="2">M 2.0+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadNcr">Refresh NCR</button></div></div>
+    <div id="ncrStatus" class="v14-summary">NCR monitoring has not been loaded.</div><div id="ncrWarning" class="notice" style="margin:8px 0">The NCR search currently uses an approximate coordinate envelope, not an official surveyed administrative boundary. The nearest NCR city is an estimate based on city-center distance. USGS may have limited local coverage; check PHIVOLCS for official Philippine bulletins.</div>
     <div class="history-stats" id="ncrStats"><div class="history-stat"><span class="label">NCR-screened events</span><b>—</b></div><div class="history-stat"><span class="label">Largest magnitude</span><b>—</b></div><div class="history-stat"><span class="label">Average magnitude</span><b>—</b></div></div>
     <div class="pattern-grid"><div class="pattern-subpanel"><h3>Recent NCR-screened events</h3><div id="ncrEvents" class="places-list">Load NCR records to view events.</div></div><div class="pattern-subpanel"><h3>NCR event map</h3><div id="ncrMap" style="height:340px;border-radius:9px;overflow:hidden;background:#17243a"></div></div></div>
     <div class="timeline-note">Nearest city labels are approximate and do not mean the earthquake occurred inside that city. Earthquakes may be felt far from their epicenters. This panel is informational, not an alert or prediction service.</div>
@@ -563,7 +563,7 @@
       const response=await fetch(`/api/history?years=${encodeURIComponent(years)}&minmag=${encodeURIComponent(minmag)}`);
       const data=await response.json();if(!response.ok)throw new Error(data.error||"Historical query failed");
       const a=data.analysis;
-      $("historyStatus").textContent=`Analysis covers the past ${a.periodYears} year(s), minimum magnitude ${a.minimumMagnitude.toFixed(1)}+, updated ${new Date(data.generatedAt).toLocaleString()}. ${data.cached?"Cached result":"Fresh catalog result"}.`;
+      $("historyStatus").textContent=`Analysis covers the past ${data.periodYears} year(s), minimum magnitude ${Number(data.minimumMagnitude).toFixed(1)}+, updated ${new Date(data.generatedAt).toLocaleString()}. ${data.cached?"Cached result":"Fresh catalog result"}.`;
       $("historyStats").innerHTML=[
         ["Returned catalog events",a.returnedEvents.toLocaleString()],
         ["Average magnitude",a.averageMagnitude===null?"—":a.averageMagnitude.toFixed(2)],
@@ -576,7 +576,7 @@
       drawBarChart("depthChart",a.depthBands.map(x=>x.band),a.depthBands.map(x=>x.count),"#72a8e8",true);
       const places=a.mostFrequentCatalogPlaceLabels||[];
       $("placesList").innerHTML=places.length?places.map(x=>`<div class="place-row"><span>${String(x.place).replace(/[<>&"]/g,ch=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[ch]))}</span><strong>${x.count.toLocaleString()}</strong></div>`).join(""):'No place labels returned.';
-      $("historyFootnote").textContent=a.note;
+      $("historyFootnote").textContent=a.note || "Counts describe returned USGS catalog records; they are not forecasts or risk rankings.";
     }catch(error){$("historyStatus").textContent=error.message;}
     finally{btn.disabled=false;btn.textContent="Analyze history";}
   }
