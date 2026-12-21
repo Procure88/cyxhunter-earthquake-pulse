@@ -39,6 +39,10 @@
     footer{max-width:1400px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:11px;line-height:1.7}
     a{color:#79bcff}.legend{font-size:11px;color:var(--muted);margin-top:10px}
     .leaflet-popup-content{color:#172033;line-height:1.55}.leaflet-popup-content a{color:#1769aa}
+
+    .history-panel{margin-top:14px}.history-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.history-controls{display:flex;gap:8px;flex-wrap:wrap}.history-controls select,.history-controls button{font-size:12px;padding:8px 10px}.history-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:14px 0}.history-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}.history-stat b{font-size:20px;display:block;margin-top:5px}.history-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.history-chart{min-width:0;border:1px solid var(--line);background:#0e192a;border-radius:10px;padding:12px}.history-chart h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.history-chart canvas{width:100%;height:190px;display:block}.places-list{display:grid;gap:8px}.place-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;font-size:11px;color:var(--muted);border-bottom:1px solid var(--line);padding:5px 0}.place-row strong{color:var(--text)}
+    @media(max-width:700px){.history-grid{grid-template-columns:1fr}.history-stats{grid-template-columns:1fr}.history-head{align-items:flex-start}}
+
     @media(max-width:900px){.layout{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.map{height:470px}}
     @media(max-width:520px){main{padding:15px 12px 30px}header{padding:16px 12px}.cards{gap:8px}.card{padding:12px}.value{font-size:23px}.updated{width:100%;margin:0}.map{height:390px}}
   </style>
@@ -88,6 +92,23 @@
       </section>
     </div>
   </div>
+
+  <section class="panel history-panel" style="margin-top:14px">
+    <div class="history-head"><div><h2 style="margin:0 0 5px">Historical seismic activity analysis</h2><div class="hint">USGS Philippine catalog records • Descriptive statistics, not a prediction</div></div>
+      <div class="history-controls"><select id="historyYears" aria-label="Historical period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10" selected>Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select>
+      <select id="historyMinMag" aria-label="Historical minimum magnitude"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadHistory">Analyze history</button></div></div>
+    <div id="historyStatus" class="hint" style="margin:12px 0">Historical analysis has not been loaded yet. Choose a period and select Analyze history.</div>
+    <div id="historyWarning" class="notice" style="display:none;margin-bottom:12px"></div>
+    <div class="history-stats" id="historyStats"></div>
+    <div class="history-grid">
+      <div class="history-chart"><h3>Monthly recorded events</h3><canvas id="monthlyChart" height="190"></canvas></div>
+      <div class="history-chart"><h3>Magnitude distribution</h3><canvas id="magnitudeChart" height="190"></canvas></div>
+      <div class="history-chart"><h3>Depth distribution</h3><canvas id="depthChart" height="190"></canvas></div>
+      <div class="history-chart"><h3>Most frequent catalog place labels</h3><div id="placesList" class="places-list">Run historical analysis to see results.</div></div>
+    </div>
+    <div class="hint" id="historyFootnote" style="margin-top:12px">The historical query defaults to M2.5+ to keep requests manageable. USGS responses are limited to 20,000 events per request.</div>
+  </section>
+
 </main>
 <footer>
   Data attribution: U.S. Geological Survey (USGS). Earthquake information may be revised as additional analysis becomes available. This site is an independent public information tool and is not an official government warning system. For Philippine official bulletins and instructions, follow DOST-PHIVOLCS and local authorities.
@@ -212,6 +233,53 @@
       $("refresh").textContent = "Refresh data";
     }
   }
+
+
+  function drawBarChart(canvasId, labels, values, color, rotate=false) {
+    const canvas = $(canvasId);
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(280, rect.width || 500), height = 190;
+    canvas.width = width * dpr; canvas.height = height * dpr;
+    const ctx = canvas.getContext("2d"); ctx.scale(dpr,dpr);
+    ctx.clearRect(0,0,width,height);
+    const left=34,right=10,top=12,bottom=rotate?52:30;
+    const plotW=width-left-right,plotH=height-top-bottom;
+    const max=Math.max(1,...values);
+    ctx.strokeStyle="#34465f";ctx.lineWidth=1;
+    for(let i=0;i<=4;i++){const y=top+plotH*i/4;ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(width-right,y);ctx.stroke();ctx.fillStyle="#91a4bd";ctx.font="10px Inter,Arial";ctx.fillText(String(Math.round(max*(4-i)/4)),3,y+3)}
+    const slot=plotW/Math.max(1,values.length),barW=Math.max(2,slot*.68);
+    values.forEach((v,i)=>{const bh=(v/max)*plotH,x=left+i*slot+(slot-barW)/2,y=top+plotH-bh;ctx.fillStyle=color;ctx.fillRect(x,y,barW,bh);if(values.length<=12){ctx.fillStyle="#aebed1";ctx.font="9px Inter,Arial";ctx.textAlign="center";ctx.fillText(labels[i],x+barW/2,height-12)}});
+    if(values.length>12){ctx.fillStyle="#aebed1";ctx.font="9px Inter,Arial";ctx.fillText(labels[0]||"",left,height-10);ctx.textAlign="right";ctx.fillText(labels[labels.length-1]||"",width-right,height-10)}
+  }
+  async function loadHistory(){
+    const btn=$("loadHistory");btn.disabled=true;btn.textContent="Analyzing…";
+    $("historyStatus").textContent="Requesting historical records from USGS. Longer periods may take a little longer.";
+    $("historyStats").innerHTML="";$("historyWarning").style.display="none";
+    try{
+      const years=$("historyYears").value,minmag=$("historyMinMag").value;
+      const response=await fetch(`/api/history?years=${encodeURIComponent(years)}&minmag=${encodeURIComponent(minmag)}`);
+      const data=await response.json();if(!response.ok)throw new Error(data.error||"Historical query failed");
+      const a=data.analysis;
+      $("historyStatus").textContent=`Analysis covers the past ${a.periodYears} year(s), minimum magnitude ${a.minimumMagnitude.toFixed(1)}+, updated ${new Date(data.generatedAt).toLocaleString()}. ${data.cached?"Cached result":"Fresh catalog result"}.`;
+      $("historyStats").innerHTML=[
+        ["Returned catalog events",a.returnedEvents.toLocaleString()],
+        ["Average magnitude",a.averageMagnitude===null?"—":a.averageMagnitude.toFixed(2)],
+        ["Monthly data points",a.monthlyCounts.length.toLocaleString()]
+      ].map(([label,value])=>`<div class="history-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
+      if(data.mayBeCapped){$("historyWarning").textContent="The USGS response reached the 20,000-event limit. This result may not include every event in the selected period. Increase the minimum magnitude or shorten the period for a more complete response.";$("historyWarning").style.display="block";}
+      const monthly=a.monthlyCounts||[];
+      drawBarChart("monthlyChart",monthly.map(x=>x.month),monthly.map(x=>x.count),"#37b6a4");
+      drawBarChart("magnitudeChart",a.magnitudeBands.map(x=>x.band),a.magnitudeBands.map(x=>x.count),"#f2a65a");
+      drawBarChart("depthChart",a.depthBands.map(x=>x.band),a.depthBands.map(x=>x.count),"#72a8e8",true);
+      const places=a.mostFrequentCatalogPlaceLabels||[];
+      $("placesList").innerHTML=places.length?places.map(x=>`<div class="place-row"><span>${String(x.place).replace(/[<>&"]/g,ch=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[ch]))}</span><strong>${x.count.toLocaleString()}</strong></div>`).join(""):'No place labels returned.';
+      $("historyFootnote").textContent=a.note;
+    }catch(error){$("historyStatus").textContent=error.message;}
+    finally{btn.disabled=false;btn.textContent="Analyze history";}
+  }
+  $("loadHistory").addEventListener("click",loadHistory);
+  window.addEventListener("resize",()=>{if($("historyStats").children.length){loadHistory();}});
 
   $("refresh").addEventListener("click", load);
   $("resetMap").addEventListener("click", resetMapView);
