@@ -1,8 +1,8 @@
 {
   "name": "cyxhunter-earthquake-pulse",
-  "version": "1.0.0",
+  "version": "1.2.0",
   "private": true,
-  "description": "Free public earthquake monitoring and seismic activity dashboard",
+  "description": "Free public earthquake monitoring and historical seismic analysis dashboard",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
