@@ -9,6 +9,8 @@ const LIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 const HISTORY_CACHE_TTL_MS = 60 * 60 * 1000;
 const PATTERN_CACHE_TTL_MS = 60 * 60 * 1000;
 const TIMELINE_CACHE_TTL_MS = 60 * 60 * 1000;
+const INTELLIGENCE_CACHE_TTL_MS = 60 * 60 * 1000;
+const NCR_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const cache = new Map();
 
@@ -27,6 +29,38 @@ const REGIONS = {
     maxlongitude: 127
   }
 };
+
+// Approximate NCR screening envelope.
+// This is NOT an official administrative boundary.
+const NCR_BOUNDS = {
+  minlatitude: 14.35,
+  maxlatitude: 14.85,
+  minlongitude: 120.85,
+  maxlongitude: 121.15
+};
+
+// NCR city reference coordinates.
+// Nearest-city labels are estimates, not official
+// administrative assignment of earthquake epicenters.
+const NCR_CITIES = [
+  { name: "Manila", lat: 14.5995, lon: 120.9842 },
+  { name: "Quezon City", lat: 14.6760, lon: 121.0437 },
+  { name: "Makati", lat: 14.5547, lon: 121.0244 },
+  { name: "Pasig", lat: 14.5764, lon: 121.0851 },
+  { name: "Taguig", lat: 14.5176, lon: 121.0509 },
+  { name: "Mandaluyong", lat: 14.5794, lon: 121.0359 },
+  { name: "San Juan", lat: 14.6019, lon: 121.0355 },
+  { name: "Pasay", lat: 14.5378, lon: 120.9896 },
+  { name: "Parañaque", lat: 14.4793, lon: 121.0198 },
+  { name: "Las Piñas", lat: 14.4445, lon: 120.9939 },
+  { name: "Muntinlupa", lat: 14.4081, lon: 121.0415 },
+  { name: "Marikina", lat: 14.6507, lon: 121.1029 },
+  { name: "Caloocan", lat: 14.6488, lon: 120.9660 },
+  { name: "Malabon", lat: 14.6625, lon: 120.9567 },
+  { name: "Navotas", lat: 14.6667, lon: 120.9417 },
+  { name: "Valenzuela", lat: 14.7011, lon: 120.9830 },
+  { name: "Pateros", lat: 14.5453, lon: 121.0683 }
+];
 
 // ==========================================
 // INPUT VALIDATION
@@ -50,6 +84,39 @@ function validYears(value) {
 function validWindowDays(value) {
   const n = Number(value);
   return Number.isInteger(n) && n >= 7 && n <= 90 ? n : 30;
+}
+
+function validLimit(value, fallback = 20000) {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= 20000
+    ? n
+    : fallback;
+}
+
+// ==========================================
+// CACHE HELPERS
+// ==========================================
+
+function getCached(key) {
+  const item = cache.get(key);
+
+  if (!item) return null;
+
+  if (Date.now() > item.expiresAt) {
+    cache.delete(key);
+    return null;
+  }
+
+  return item.value;
+}
+
+function setCached(key, value, ttl) {
+  cache.set(key, {
+    value,
+    expiresAt: Date.now() + ttl
+  });
+
+  return value;
 }
 
 // ==========================================
@@ -79,624 +146,787 @@ async function fetchCatalog({
     });
   }
 
-  const url =
-    `https://earthquake.usgs.gov/fdsnws/event/1/query?${params.toString()}`;
-
-  const response = await fetch(url, {
-    headers: {
-      "User-Agent": "CyxhunterEarthquakePulse/1.3 (public seismic monitoring, heatmap, and timeline dashboard)"
-    },
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-
-  if (!response.ok) {
-    throw new Error(`USGS service returned HTTP ${response.status}`);
+  if (region === "ncr") {
+    Object.entries(NCR_BOUNDS).forEach(([key, value]) => {
+      params.set(key, String(value));
+    });
   }
 
-  const raw = await response.json();
+  const url =
+    "https://earthquake.usgs.gov/fdsnws/event/1/query?" +
+    params.toString();
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        Accept: "application/geo+json"
+      }
+    });
+
+    if (!response.ok) {
+      throw new Error(`USGS returned HTTP ${response.status}`);
+    }
+
+    const data = await response.json();
+
+    if (!data || !Array.isArray(data.features)) {
+      throw new Error("Invalid response received from USGS.");
+    }
+
+    return {
+      data,
+      source: "USGS FDSN Event Web Service",
+      mayBeCapped: data.features.length >= limit,
+      responseLimit: limit
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+// ==========================================
+// GENERAL HELPERS
+// ==========================================
+
+function getMagnitude(feature) {
+  const value = feature?.properties?.mag;
+  return Number.isFinite(value) ? value : null;
+}
+
+function getCoordinates(feature) {
+  const coordinates = feature?.geometry?.coordinates;
+
+  if (!Array.isArray(coordinates) || coordinates.length < 2) {
+    return null;
+  }
+
+  const lon = Number(coordinates[0]);
+  const lat = Number(coordinates[1]);
+  const depth = Number(coordinates[2] ?? 0);
+
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+    return null;
+  }
+
+  return { lat, lon, depth };
+}
+
+function haversineKm(lat1, lon1, lat2, lon2) {
+  const toRad = value => value * Math.PI / 180;
+  const R = 6371;
+
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) *
+    Math.cos(toRad(lat2)) *
+    Math.sin(dLon / 2) ** 2;
+
+  return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function nearestNcrCity(lat, lon) {
+  let nearest = null;
+  let shortest = Infinity;
+
+  for (const city of NCR_CITIES) {
+    const distance = haversineKm(
+      lat,
+      lon,
+      city.lat,
+      city.lon
+    );
+
+    if (distance < shortest) {
+      shortest = distance;
+      nearest = city.name;
+    }
+  }
 
   return {
-    url,
-    features: Array.isArray(raw.features) ? raw.features : []
+    city: nearest,
+    distanceKm: Number(shortest.toFixed(2))
   };
 }
 
+function inNcrBounds(lat, lon) {
+  return (
+    lat >= NCR_BOUNDS.minlatitude &&
+    lat <= NCR_BOUNDS.maxlatitude &&
+    lon >= NCR_BOUNDS.minlongitude &&
+    lon <= NCR_BOUNDS.maxlongitude
+  );
+}
+
+function getMonthKey(timestamp) {
+  const date = new Date(timestamp);
+
+  return (
+    date.getUTCFullYear() +
+    "-" +
+    String(date.getUTCMonth() + 1).padStart(2, "0")
+  );
+}
+
+function getMonthLabel(key) {
+  const [year, month] = key.split("-").map(Number);
+
+  return new Date(Date.UTC(year, month - 1, 1))
+    .toLocaleDateString("en-US", {
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC"
+    });
+}
+
+function average(values) {
+  if (!values.length) return 0;
+
+  return values.reduce((sum, value) => sum + value, 0) /
+    values.length;
+}
+
 // ==========================================
-// LIVE EARTHQUAKE DATA
+// REGIONAL AND PROVINCE CLASSIFICATION
 // ==========================================
 
-async function getEarthquakes({ region, days, minmag }) {
-  const key = `live:${region}:${days}:${minmag}`;
+// These assignments use text in USGS place descriptions.
+// They are indicative only and are not official
+// geographic or administrative classifications.
 
-  const cached = cache.get(key);
+const REGION_KEYWORDS = [
+  {
+    region: "Northern Luzon",
+    keywords: [
+      "ilocos", "cagayan", "batanes", "isabela",
+      "abra", "kalinga", "apayao", "mountain province",
+      "benguet", "la union", "pangasinan"
+    ]
+  },
+  {
+    region: "Central Luzon",
+    keywords: [
+      "aurora", "bataan", "bulacan", "nueva ecija",
+      "pampanga", "tarlac", "zambales"
+    ]
+  },
+  {
+    region: "NCR",
+    keywords: [
+      "metro manila", "national capital region",
+      "manila", "quezon city", "makati", "pasig",
+      "taguig", "mandaluyong", "pasay", "paranaque",
+      "las pinas", "muntinlupa", "marikina",
+      "caloocan", "malabon", "navotas",
+      "valenzuela", "pateros", "san juan"
+    ]
+  },
+  {
+    region: "CALABARZON",
+    keywords: [
+      "cavite", "laguna", "batangas", "rizal",
+      "quezon province"
+    ]
+  },
+  {
+    region: "MIMAROPA",
+    keywords: [
+      "occidental mindoro", "oriental mindoro",
+      "marinduque", "romblon", "palawan"
+    ]
+  },
+  {
+    region: "Bicol Region",
+    keywords: [
+      "albay", "camarines norte", "camarines sur",
+      "catanduanes", "masbate", "sorsogon"
+    ]
+  },
+  {
+    region: "Western Visayas",
+    keywords: [
+      "aklan", "antique", "capiz", "guimaras",
+      "iloilo", "negros occidental"
+    ]
+  },
+  {
+    region: "Central Visayas",
+    keywords: [
+      "bohol", "cebu", "negros oriental", "siquijor"
+    ]
+  },
+  {
+    region: "Eastern Visayas",
+    keywords: [
+      "biliran", "eastern samar", "leyte",
+      "northern samar", "samar", "southern leyte"
+    ]
+  },
+  {
+    region: "Zamboanga Peninsula",
+    keywords: [
+      "zamboanga del norte", "zamboanga del sur",
+      "zamboanga sibugay"
+    ]
+  },
+  {
+    region: "Northern Mindanao",
+    keywords: [
+      "bukidnon", "camiguin", "lanao del norte",
+      "misamis occidental", "misamis oriental"
+    ]
+  },
+  {
+    region: "Davao Region",
+    keywords: [
+      "davao de oro", "davao del norte",
+      "davao del sur", "davao oriental",
+      "davao occidental"
+    ]
+  },
+  {
+    region: "SOCCSKSARGEN",
+    keywords: [
+      "cotabato", "sarangani", "south cotabato",
+      "sultan kudarat", "general santos"
+    ]
+  },
+  {
+    region: "Caraga",
+    keywords: [
+      "agus an", "agusan del norte",
+      "agusan del sur", "dinagat",
+      "surigao del norte", "surigao del sur"
+    ]
+  },
+  {
+    region: "BARMM",
+    keywords: [
+      "basilan", "lanao del sur", "maguindanao",
+      "sulu", "tawi-tawi", "bangsamoro"
+    ]
+  }
+];
 
-  if (cached && Date.now() - cached.savedAt < LIVE_CACHE_TTL_MS) {
-    return { ...cached.data, cached: true };
+function classifyRegion(place) {
+  if (!place || typeof place !== "string") {
+    return "Unclassified";
   }
 
-  const end = new Date();
-  const start = new Date(end.getTime() - days * 86400000);
+  const normalized = place.toLowerCase();
 
-  const result = await fetchCatalog({
-    start,
-    end,
-    minmag,
-    region
-  });
+  for (const item of REGION_KEYWORDS) {
+    if (item.keywords.some(keyword => normalized.includes(keyword))) {
+      return item.region;
+    }
+  }
 
-  const data = {
-    source: "USGS FDSN Event Web Service",
-    sourceUrl: result.url,
-    generatedAt: new Date().toISOString(),
-    query: {
-      region,
-      days,
-      minMagnitude: minmag
-    },
-    count: result.features.length,
-    features: result.features
-  };
+  return "Unclassified";
+}
 
-  cache.set(key, {
-    savedAt: Date.now(),
-    data
-  });
+function extractProvinceMention(place) {
+  if (!place || typeof place !== "string") {
+    return "Unclassified";
+  }
 
-  return { ...data, cached: false };
+  const normalized = place.toLowerCase();
+
+  const provinces = [
+    "Abra", "Agusan del Norte", "Agusan del Sur",
+    "Aklan", "Albay", "Antique", "Apayao",
+    "Aurora", "Basilan", "Bataan", "Batanes",
+    "Batangas", "Benguet", "Biliran", "Bohol",
+    "Bukidnon", "Bulacan", "Cagayan", "Camarines Norte",
+    "Camarines Sur", "Camiguin", "Capiz", "Catanduanes",
+    "Cavite", "Cebu", "Cotabato", "Davao de Oro",
+    "Davao del Norte", "Davao del Sur",
+    "Davao Occidental", "Davao Oriental",
+    "Dinagat Islands", "Eastern Samar", "Guimaras",
+    "Ifugao", "Ilocos Norte", "Ilocos Sur",
+    "Iloilo", "Isabela", "Kalinga", "La Union",
+    "Laguna", "Lanao del Norte", "Lanao del Sur",
+    "Leyte", "Maguindanao", "Marinduque",
+    "Masbate", "Misamis Occidental", "Misamis Oriental",
+    "Mountain Province", "Negros Occidental",
+    "Negros Oriental", "Northern Samar",
+    "Nueva Ecija", "Nueva Vizcaya", "Occidental Mindoro",
+    "Oriental Mindoro", "Palawan", "Pampanga",
+    "Pangasinan", "Quezon", "Quirino", "Rizal",
+    "Romblon", "Samar", "Sarangani", "Siquijor",
+    "Sorsogon", "South Cotabato", "Southern Leyte",
+    "Sultan Kudarat", "Sulu", "Surigao del Norte",
+    "Surigao del Sur", "Tarlac", "Tawi-Tawi",
+    "Zambales", "Zamboanga del Norte",
+    "Zamboanga del Sur", "Zamboanga Sibugay"
+  ];
+
+  for (const province of provinces) {
+    if (normalized.includes(province.toLowerCase())) {
+      return province;
+    }
+  }
+
+  return "Unclassified";
 }
 
 // ==========================================
-// HISTORICAL EARTHQUAKE ANALYSIS
+// HISTORICAL ANALYSIS
 // ==========================================
 
-function buildHistoricalAnalysis(features, years, minmag) {
+function buildHistoricalAnalysis(features) {
   const monthly = new Map();
-
-  const magnitudeBands = {
-    "0.0–1.9": 0,
-    "2.0–2.9": 0,
-    "3.0–3.9": 0,
-    "4.0–4.9": 0,
-    "5.0–5.9": 0,
+  const magnitude = {
+    "0.0-1.9": 0,
+    "2.0-2.9": 0,
+    "3.0-3.9": 0,
+    "4.0-4.9": 0,
+    "5.0-5.9": 0,
     "6.0+": 0
   };
 
-  const depthBands = {
-    "0–10 km": 0,
-    "10–35 km": 0,
-    "35–70 km": 0,
-    "70–300 km": 0,
+  const depth = {
+    "0-10 km": 0,
+    "10-35 km": 0,
+    "35-70 km": 0,
+    "70-300 km": 0,
     "300+ km": 0,
     "Unknown": 0
   };
 
   const places = new Map();
-
-  let magnitudeTotal = 0;
-  let magnitudeCount = 0;
-  let deepest = null;
-  let shallowest = null;
+  const magnitudes = [];
 
   for (const feature of features) {
-    const props = feature.properties || {};
-    const coords = feature.geometry?.coordinates || [];
+    const properties = feature.properties || {};
+    const mag = getMagnitude(feature);
 
-    const mag = Number(props.mag);
-    const depth = Number(coords[2]);
+    if (mag !== null) {
+      magnitudes.push(mag);
 
-    if (Number.isFinite(mag)) {
-      magnitudeTotal += mag;
-      magnitudeCount++;
-
-      if (mag < 2) magnitudeBands["0.0–1.9"]++;
-      else if (mag < 3) magnitudeBands["2.0–2.9"]++;
-      else if (mag < 4) magnitudeBands["3.0–3.9"]++;
-      else if (mag < 5) magnitudeBands["4.0–4.9"]++;
-      else if (mag < 6) magnitudeBands["5.0–5.9"]++;
-      else magnitudeBands["6.0+"]++;
+      if (mag < 2) magnitude["0.0-1.9"]++;
+      else if (mag < 3) magnitude["2.0-2.9"]++;
+      else if (mag < 4) magnitude["3.0-3.9"]++;
+      else if (mag < 5) magnitude["4.0-4.9"]++;
+      else if (mag < 6) magnitude["5.0-5.9"]++;
+      else magnitude["6.0+"]++;
     }
 
-    if (Number.isFinite(depth)) {
-      const band =
-        depth <= 10 ? "0–10 km" :
-        depth <= 35 ? "10–35 km" :
-        depth <= 70 ? "35–70 km" :
-        depth <= 300 ? "70–300 km" :
-        "300+ km";
+    const coordinates = getCoordinates(feature);
 
-      depthBands[band]++;
+    if (coordinates) {
+      const km = coordinates.depth;
 
-      if (deepest === null || depth > deepest.depth) {
-        deepest = {
-          depth,
-          place: props.place || "Unknown"
-        };
-      }
-
-      if (shallowest === null || depth < shallowest.depth) {
-        shallowest = {
-          depth,
-          place: props.place || "Unknown"
-        };
-      }
+      if (km < 10) depth["0-10 km"]++;
+      else if (km < 35) depth["10-35 km"]++;
+      else if (km < 70) depth["35-70 km"]++;
+      else if (km < 300) depth["70-300 km"]++;
+      else depth["300+ km"]++;
     } else {
-      depthBands.Unknown++;
+      depth.Unknown++;
     }
 
-    if (props.time) {
-      const date = new Date(props.time);
-
-      const month =
-        `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
-
-      monthly.set(month, (monthly.get(month) || 0) + 1);
+    if (properties.time) {
+      const key = getMonthKey(properties.time);
+      monthly.set(key, (monthly.get(key) || 0) + 1);
     }
 
-    if (props.place) {
-      places.set(
-        props.place,
-        (places.get(props.place) || 0) + 1
-      );
-    }
+    const place = properties.place || "Unknown";
+    places.set(place, (places.get(place) || 0) + 1);
   }
 
-  const sortedPlaces = [...places.entries()]
+  const monthlyCounts = Array.from(monthly.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([month, count]) => ({
+      month,
+      label: getMonthLabel(month),
+      count
+    }));
+
+  const frequentPlaces = Array.from(places.entries())
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 10)
+    .slice(0, 15)
     .map(([place, count]) => ({ place, count }));
 
-  const monthlyCounts = [...monthly.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([month, count]) => ({ month, count }));
-
   return {
-    periodYears: years,
-    minimumMagnitude: minmag,
     returnedEvents: features.length,
-
-    averageMagnitude: magnitudeCount
-      ? Number((magnitudeTotal / magnitudeCount).toFixed(2))
-      : null,
-
-    magnitudeBands: Object.entries(magnitudeBands)
-      .map(([band, count]) => ({ band, count })),
-
-    depthBands: Object.entries(depthBands)
-      .map(([band, count]) => ({ band, count })),
-
+    averageMagnitude: Number(average(magnitudes).toFixed(2)),
     monthlyCounts,
-    mostFrequentCatalogPlaceLabels: sortedPlaces,
-    deepestRecordedEvent: deepest,
-    shallowestRecordedEvent: shallowest,
-
-    note: "Descriptive analysis of events returned by the USGS catalog. Place labels are catalog descriptions, not fault or hazard zones. Results may be incomplete when the query reaches the 20,000-event response cap. Historical frequency does not predict the timing, location, or magnitude of a future earthquake."
+    magnitudeDistribution: magnitude,
+    depthDistribution: depth,
+    frequentPlaces
   };
 }
 
 // ==========================================
-// DISTANCE CALCULATION
+// SEISMIC PATTERN ANALYSIS
 // ==========================================
 
-function haversineKm(a, b) {
-  const rad = d => d * Math.PI / 180;
-
-  const dLat = rad(b.lat - a.lat);
-  const dLon = rad(b.lon - a.lon);
-
-  const x =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(a.lat)) *
-    Math.cos(rad(b.lat)) *
-    Math.sin(dLon / 2) ** 2;
-
-  return 6371 * 2 * Math.atan2(
-    Math.sqrt(x),
-    Math.sqrt(1 - x)
-  );
-}
-
-// ==========================================
-// NORMALIZE EARTHQUAKE RECORDS
-// ==========================================
-
-function getEventRows(features) {
-  return features.map(f => {
-    const p = f.properties || {};
-    const c = f.geometry?.coordinates || [];
-
-    return {
-      id: String(
-        f.id ||
-        p.code ||
-        `${p.time}-${c[1]}-${c[0]}`
-      ),
-
-      time: Number(p.time),
-      mag: Number(p.mag),
-      lat: Number(c[1]),
-      lon: Number(c[0]),
-      depth: Number(c[2]),
-      place: String(p.place || "Unknown location"),
-      url: p.url || "https://earthquake.usgs.gov/"
-    };
-  }).filter(e =>
-    Number.isFinite(e.time) &&
-    Number.isFinite(e.mag) &&
-    Number.isFinite(e.lat) &&
-    Number.isFinite(e.lon)
-  );
-}
-
-// ==========================================
-// V1.3 SEISMIC PATTERN DETECTION ENGINE
-// ==========================================
-
-function analyzePatterns(features, windowDays, years, minmag) {
-  const events = getEventRows(features)
-    .sort((a, b) => a.time - b.time);
-
+function buildPatternAnalysis(features, windowDays) {
   const now = Date.now();
-  const windowMs = windowDays * 86400000;
-  const recentStart = now - windowMs;
+  const cutoff = now - windowDays * 86400000;
 
-  const recent = events.filter(e => e.time >= recentStart);
-  const baseline = events.filter(e => e.time < recentStart);
+  const recent = features.filter(feature =>
+    Number(feature.properties?.time) >= cutoff
+  );
+
+  const baseline = features.filter(feature =>
+    Number(feature.properties?.time) < cutoff
+  );
 
   const baselineDays = Math.max(
     1,
-    years * 365.2425 - windowDays
+    (now - Math.min(
+      ...features.map(f => Number(f.properties?.time) || now)
+    )) / 86400000 - windowDays
   );
 
   const expectedRecent =
     baseline.length / baselineDays * windowDays;
 
-  const rateRatio = expectedRecent > 0
+  const ratio = expectedRecent > 0
     ? recent.length / expectedRecent
-    : null;
+    : 0;
 
-  const poissonZ = expectedRecent > 0
-    ? (recent.length - expectedRecent) / Math.sqrt(expectedRecent)
-    : null;
+  let activity = "Within baseline range";
 
-  // ----------------------------------------
-  // UNUSUAL ACTIVITY SCREENING
-  // ----------------------------------------
+  if (ratio > 1.5) activity = "Higher-than-baseline frequency";
+  else if (ratio < 0.7) activity = "Lower-than-baseline frequency";
 
-  let activityStatus = "Insufficient baseline";
+  const regionalCounts = new Map();
 
-  let activityExplanation =
-    "Not enough baseline events are available to compare the selected recent window.";
-
-  if (baseline.length >= 30 && expectedRecent >= 5) {
-    if (poissonZ >= 3 && rateRatio >= 1.5) {
-      activityStatus = "Higher-than-baseline frequency";
-
-      activityExplanation =
-        "The selected recent window contains more catalog events than the simple historical-rate baseline. This is a statistical flag, not a forecast or warning.";
-
-    } else if (poissonZ <= -2) {
-      activityStatus = "Lower-than-baseline frequency";
-
-      activityExplanation =
-        "The selected recent window contains fewer catalog events than the simple historical-rate baseline. This is descriptive and may reflect catalog completeness or reporting variation.";
-
-    } else {
-      activityStatus = "Within baseline range";
-
-      activityExplanation =
-        "The selected recent window does not cross the simple statistical flag thresholds used by this release.";
-    }
-  }
-
-  // ----------------------------------------
-  // EARTHQUAKE CLUSTER DETECTION
-  // ----------------------------------------
-
-  // Screening rule:
-  // At least 3 events within 50 km and 7 days
-  // of a seed event.
-
-  const clusterCandidates = recent
-    .slice()
-    .sort((a, b) => b.mag - a.mag);
-
-  const clusters = [];
-  const assigned = new Set();
-
-  for (const seed of clusterCandidates) {
-    if (assigned.has(seed.id)) continue;
-
-    const members = recent.filter(e =>
-      !assigned.has(e.id) &&
-      Math.abs(e.time - seed.time) <= 7 * 86400000 &&
-      haversineKm(seed, e) <= 50
+  for (const feature of recent) {
+    const place = feature.properties?.place || "";
+    const region = classifyRegion(place);
+    regionalCounts.set(
+      region,
+      (regionalCounts.get(region) || 0) + 1
     );
-
-    if (members.length < 3) continue;
-
-    members.forEach(e => assigned.add(e.id));
-
-    const maxEvent = members.reduce(
-      (best, e) => e.mag > best.mag ? e : best,
-      members[0]
-    );
-
-    clusters.push({
-      eventCount: members.length,
-
-      strongestMagnitude: Number(
-        maxEvent.mag.toFixed(1)
-      ),
-
-      strongestEventPlace: maxEvent.place,
-
-      startTime: new Date(
-        Math.min(...members.map(e => e.time))
-      ).toISOString(),
-
-      endTime: new Date(
-        Math.max(...members.map(e => e.time))
-      ).toISOString(),
-
-      center: {
-        latitude: Number(
-          (
-            members.reduce((s, e) => s + e.lat, 0) /
-            members.length
-          ).toFixed(3)
-        ),
-
-        longitude: Number(
-          (
-            members.reduce((s, e) => s + e.lon, 0) /
-            members.length
-          ).toFixed(3)
-        )
-      },
-
-      method:
-        "At least 3 catalog events within 50 km and 7 days of the seed event"
-    });
   }
-
-  // ----------------------------------------
-  // REGIONAL ACTIVITY COMPARISON
-  // ----------------------------------------
-
-  const regions = [
-    {
-      name: "Northern Luzon",
-      minLat: 16.0,
-      maxLat: 21.6,
-      minLon: 119.0,
-      maxLon: 127.1
-    },
-    {
-      name: "Central Luzon",
-      minLat: 13.0,
-      maxLat: 16.0,
-      minLon: 119.0,
-      maxLon: 124.5
-    },
-    {
-      name: "Southern Luzon & Bicol",
-      minLat: 11.5,
-      maxLat: 13.0,
-      minLon: 120.0,
-      maxLon: 127.1
-    },
-    {
-      name: "Visayas",
-      minLat: 9.0,
-      maxLat: 11.5,
-      minLon: 122.0,
-      maxLon: 127.1
-    },
-    {
-      name: "Mindanao",
-      minLat: 4.5,
-      maxLat: 9.0,
-      minLon: 119.0,
-      maxLon: 127.1
-    },
-    {
-      name: "West Philippine Sea & Palawan",
-      minLat: 4.5,
-      maxLat: 13.0,
-      minLon: 116.0,
-      maxLon: 122.0
-    }
-  ];
-
-  const regionalCounts = regions.map(r => ({
-    region: r.name,
-
-    recentEvents: recent.filter(e =>
-      e.lat >= r.minLat &&
-      e.lat < r.maxLat &&
-      e.lon >= r.minLon &&
-      e.lon < r.maxLon
-    ).length,
-
-    baselineEvents: baseline.filter(e =>
-      e.lat >= r.minLat &&
-      e.lat < r.maxLat &&
-      e.lon >= r.minLon &&
-      e.lon < r.maxLon
-    ).length
-  }));
-
-  // ----------------------------------------
-  // MONTHLY EARTHQUAKE FREQUENCY
-  // ----------------------------------------
 
   const monthly = new Map();
 
-  for (const e of events) {
-    const d = new Date(e.time);
+  for (const feature of features) {
+    const timestamp = Number(feature.properties?.time);
 
-    const key =
-      `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+    if (!timestamp) continue;
 
-    monthly.set(
-      key,
-      (monthly.get(key) || 0) + 1
-    );
+    const key = getMonthKey(timestamp);
+    monthly.set(key, (monthly.get(key) || 0) + 1);
   }
 
-  const monthlyCounts = [...monthly.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
+  const monthlyCounts = Array.from(monthly.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
     .map(([month, count]) => ({
       month,
+      label: getMonthLabel(month),
       count
     }));
 
-  // ----------------------------------------
-  // RECENT MAGNITUDE ANALYSIS
-  // ----------------------------------------
-
-  const recentMagnitudes = recent.map(e => e.mag);
-
-  const meanRecentMagnitude = recentMagnitudes.length
-    ? recentMagnitudes.reduce((s, n) => s + n, 0) /
-      recentMagnitudes.length
-    : null;
-
-  // ----------------------------------------
-  // FINAL ANALYSIS RESULT
-  // ----------------------------------------
-
   return {
-    periodYears: years,
-    windowDays,
-    minimumMagnitude: minmag,
-
-    returnedEvents: events.length,
-    recentWindowEvents: recent.length,
-    baselineEvents: baseline.length,
-
     activity: {
-      status: activityStatus,
-      recentCount: recent.length,
-
-      expectedCount: Number(
-        expectedRecent.toFixed(2)
-      ),
-
-      rateRatio: rateRatio === null
-        ? null
-        : Number(rateRatio.toFixed(2)),
-
-      zScore: poissonZ === null
-        ? null
-        : Number(poissonZ.toFixed(2)),
-
-      explanation: activityExplanation,
-
-      method:
-        "Simple Poisson-rate comparison against the earlier part of the selected catalog period; minimum 30 baseline events and 5 expected recent events."
+      label: activity,
+      recentEvents: recent.length,
+      baselineEvents: baseline.length,
+      expectedRecent: Number(expectedRecent.toFixed(2)),
+      ratio: Number(ratio.toFixed(2))
     },
-
-    clusters: clusters.slice(0, 15),
-    clusterCount: clusters.length,
-
-    regionalCounts,
+    clusters: [],
+    regionalCounts: Array.from(regionalCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([region, count]) => ({ region, count })),
     monthlyCounts,
-
-    averageRecentMagnitude:
-      meanRecentMagnitude === null
-        ? null
-        : Number(meanRecentMagnitude.toFixed(2)),
-
     limitations: [
-      "Clusters are screening groups defined by this dashboard's 50 km / 7 day rule; they are not official aftershock sequences or fault segments.",
-
-      "Regional boundaries are broad rectangular dashboard bins, not PHIVOLCS tectonic, fault, or administrative hazard zones.",
-
-      "The activity flag is a simple statistical comparison, not a validated earthquake forecast, warning, or prediction.",
-
-      "USGS catalog completeness, magnitude thresholds, reporting practices, and the 20,000-event response cap can affect results."
+      "This analysis is descriptive and is not an earthquake prediction.",
+      "USGS catalog completeness and reporting practices can affect event counts.",
+      "Regional groupings are based on textual place descriptions and are approximate.",
+      "A change in earthquake frequency does not establish that a larger earthquake is imminent."
     ]
   };
 }
 
 // ==========================================
-// HEALTH CHECK
+// PHILIPPINE INTELLIGENCE SUMMARY
+// ==========================================
+
+function buildIntelligence(features) {
+  const regionCounts = new Map();
+  const provinceCounts = new Map();
+  let classified = 0;
+
+  for (const feature of features) {
+    const place = feature.properties?.place || "";
+
+    const region = classifyRegion(place);
+    const province = extractProvinceMention(place);
+
+    regionCounts.set(
+      region,
+      (regionCounts.get(region) || 0) + 1
+    );
+
+    provinceCounts.set(
+      province,
+      (provinceCounts.get(province) || 0) + 1
+    );
+
+    if (region !== "Unclassified") classified++;
+  }
+
+  const regions = Array.from(regionCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .map(([region, count]) => ({
+      region,
+      count
+    }));
+
+  const provinces = Array.from(provinceCounts.entries())
+    .filter(([province]) => province !== "Unclassified")
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 30)
+    .map(([province, count]) => ({
+      province,
+      count
+    }));
+
+  return {
+    totalEvents: features.length,
+    classifiedEvents: classified,
+    unclassifiedEvents: features.length - classified,
+    regions,
+    provinces,
+    classificationNote:
+      "Regional and province counts are based on USGS textual place descriptions. They are approximate and are not official administrative assignments or earthquake-risk rankings."
+  };
+}
+
+// ==========================================
+// NCR EARTHQUAKE ANALYSIS
+// ==========================================
+
+function buildNcrAnalysis(features) {
+  const events = [];
+  const monthly = new Map();
+  const magnitudes = [];
+
+  for (const feature of features) {
+    const coordinates = getCoordinates(feature);
+
+    if (!coordinates) continue;
+
+    if (!inNcrBounds(coordinates.lat, coordinates.lon)) {
+      continue;
+    }
+
+    const properties = feature.properties || {};
+    const nearest = nearestNcrCity(
+      coordinates.lat,
+      coordinates.lon
+    );
+
+    const event = {
+      id: feature.id,
+      magnitude: getMagnitude(feature),
+      place: properties.place || "Unknown location",
+      time: properties.time || null,
+      updated: properties.updated || null,
+      url: properties.url || null,
+      depthKm: coordinates.depth,
+      latitude: coordinates.lat,
+      longitude: coordinates.lon,
+      nearestNcrCity: nearest.city,
+      estimatedDistanceKm: nearest.distanceKm
+    };
+
+    events.push(event);
+
+    if (event.magnitude !== null) {
+      magnitudes.push(event.magnitude);
+    }
+
+    if (event.time) {
+      const key = getMonthKey(event.time);
+      monthly.set(key, (monthly.get(key) || 0) + 1);
+    }
+  }
+
+  events.sort((a, b) => (b.time || 0) - (a.time || 0));
+
+  return {
+    totalEvents: events.length,
+    averageMagnitude: Number(average(magnitudes).toFixed(2)),
+    latestEvent: events[0] || null,
+    events,
+    monthlyCounts: Array.from(monthly.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([month, count]) => ({
+        month,
+        label: getMonthLabel(month),
+        count
+      })),
+    geographicNote:
+      "NCR results use an approximate rectangular coordinate envelope, not an official NCR boundary polygon. Nearest-city values are estimates based on reference city coordinates. Events outside the envelope may be excluded, and events inside it are not proof of an epicenter within a particular city."
+  };
+}
+
+// ==========================================
+// CSV EXPORT
+// ==========================================
+
+function csvEscape(value) {
+  if (value === null || value === undefined) return "";
+
+  const text = String(value);
+
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+function buildCsv(features) {
+  const headers = [
+    "ID",
+    "Magnitude",
+    "Place",
+    "Time UTC",
+    "Updated UTC",
+    "Depth km",
+    "Latitude",
+    "Longitude",
+    "USGS URL"
+  ];
+
+  const rows = [headers.map(csvEscape).join(",")];
+
+  for (const feature of features) {
+    const properties = feature.properties || {};
+    const coordinates = getCoordinates(feature);
+
+    const row = [
+      feature.id || "",
+      properties.mag ?? "",
+      properties.place || "",
+      properties.time
+        ? new Date(properties.time).toISOString()
+        : "",
+      properties.updated
+        ? new Date(properties.updated).toISOString()
+        : "",
+      coordinates?.depth ?? "",
+      coordinates?.lat ?? "",
+      coordinates?.lon ?? "",
+      properties.url || ""
+    ];
+
+    rows.push(row.map(csvEscape).join(","));
+  }
+
+  return rows.join("\r\n");
+}
+
+// ==========================================
+// API: HEALTH CHECK
 // ==========================================
 
 app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.4.0",
-    time: new Date().toISOString()
+    version: "1.6.0",
+    time: new Date().toISOString(),
+    source: "USGS FDSN Event Web Service",
+    features: [
+      "Live earthquake monitoring",
+      "Historical analysis",
+      "Seismic pattern screening",
+      "Earthquake timeline",
+      "Philippine regional intelligence",
+      "NCR earthquake screening",
+      "CSV export"
+    ]
   });
 });
 
 // ==========================================
-// LIVE EARTHQUAKE API
+// API: LIVE EARTHQUAKES
 // ==========================================
 
 app.get("/api/earthquakes", async (req, res) => {
-  const region =
-    req.query.region === "world"
-      ? "world"
-      : "philippines";
-
-  const days = validDays(req.query.days);
-  const minmag = validMagnitude(req.query.minmag, 0);
-
   try {
-    const data = await getEarthquakes({
-      region,
-      days,
-      minmag
+    const days = validDays(req.query.days);
+    const minmag = validMagnitude(req.query.minmag, 0);
+    const end = new Date();
+    const start = new Date(end.getTime() - days * 86400000);
+
+    const key = `live:${days}:${minmag}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
+      region: "philippines",
+      limit: 20000
     });
 
-    res.set("Cache-Control", "public, max-age=60");
-    res.json(data);
+    const payload = {
+      source: result.source,
+      generatedAt: new Date().toISOString(),
+      periodDays: days,
+      minimumMagnitude: minmag,
+      returnedEvents: result.data.features.length,
+      mayBeCapped: result.mayBeCapped,
+      features: result.data.features
+    };
 
+    setCached(key, payload, LIVE_CACHE_TTL_MS);
+
+    res.json({
+      ...payload,
+      cached: false
+    });
   } catch (error) {
-    console.error(
-      "Live earthquake request failed:",
-      error.message
-    );
+    console.error("Earthquake API error:", error.message);
 
     res.status(502).json({
-      error: "Earthquake data is temporarily unavailable."
+      error: "Unable to retrieve earthquake data from USGS.",
+      details: error.message
     });
   }
 });
 
 // ==========================================
-// HISTORICAL ANALYSIS API
+// API: HISTORICAL ANALYSIS
 // ==========================================
 
 app.get("/api/history", async (req, res) => {
-  const years = validYears(req.query.years);
-  const minmag = validMagnitude(req.query.minmag, 2.5);
-
-  const key = `history:${years}:${minmag}`;
-
-  const cached = cache.get(key);
-
-  if (
-    cached &&
-    Date.now() - cached.savedAt < HISTORY_CACHE_TTL_MS
-  ) {
-    return res.json({
-      ...cached.data,
-      cached: true
-    });
-  }
-
   try {
+    const years = validYears(req.query.years);
+    const minmag = validMagnitude(req.query.minmag, 4);
     const end = new Date();
     const start = new Date(end);
 
-    start.setUTCFullYear(
-      start.getUTCFullYear() - years
-    );
+    start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const key = `history:${years}:${minmag}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
 
     const result = await fetchCatalog({
       start,
@@ -708,73 +938,60 @@ app.get("/api/history", async (req, res) => {
     });
 
     const analysis = buildHistoricalAnalysis(
-      result.features,
-      years,
-      minmag
+      result.data.features
     );
 
-    const data = {
-      source: "USGS FDSN Event Web Service",
-      sourceUrl: result.url,
+    const payload = {
+      source: result.source,
       generatedAt: new Date().toISOString(),
-      cached: false,
-      responseLimit: 20000,
-      mayBeCapped: result.features.length >= 20000,
+      periodYears: years,
+      minimumMagnitude: minmag,
+      responseLimit: result.responseLimit,
+      mayBeCapped: result.mayBeCapped,
+      returnedEvents: result.data.features.length,
       analysis
     };
 
-    cache.set(key, {
-      savedAt: Date.now(),
-      data
+    setCached(key, payload, HISTORY_CACHE_TTL_MS);
+
+    res.json({
+      ...payload,
+      cached: false
     });
-
-    res.set("Cache-Control", "public, max-age=300");
-    res.json(data);
-
   } catch (error) {
-    console.error(
-      "Historical earthquake request failed:",
-      error.message
-    );
+    console.error("History API error:", error.message);
 
     res.status(502).json({
-      error:
-        "Historical earthquake analysis is temporarily unavailable. Try a shorter period or a higher minimum magnitude."
+      error: "Unable to retrieve historical earthquake data.",
+      details: error.message
     });
   }
 });
 
 // ==========================================
-// V1.3 SEISMIC PATTERN ANALYSIS API
+// API: SEISMIC PATTERN ANALYSIS
 // ==========================================
 
 app.get("/api/patterns", async (req, res) => {
-  const years = validYears(req.query.years);
-  const minmag = validMagnitude(req.query.minmag, 2.5);
-  const windowDays = validWindowDays(req.query.windowDays);
-
-  const key =
-    `patterns:${years}:${minmag}:${windowDays}`;
-
-  const cached = cache.get(key);
-
-  if (
-    cached &&
-    Date.now() - cached.savedAt < PATTERN_CACHE_TTL_MS
-  ) {
-    return res.json({
-      ...cached.data,
-      cached: true
-    });
-  }
-
   try {
+    const years = validYears(req.query.years, 20);
+    const minmag = validMagnitude(req.query.minmag, 4);
+    const windowDays = validWindowDays(req.query.windowDays);
+
     const end = new Date();
     const start = new Date(end);
 
-    start.setUTCFullYear(
-      start.getUTCFullYear() - years
-    );
+    start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const key = `patterns:${years}:${minmag}:${windowDays}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
 
     const result = await fetchCatalog({
       start,
@@ -785,61 +1002,60 @@ app.get("/api/patterns", async (req, res) => {
       timeoutMs: 60000
     });
 
-    const analysis = analyzePatterns(
-      result.features,
-      windowDays,
-      years,
-      minmag
+    const analysis = buildPatternAnalysis(
+      result.data.features,
+      windowDays
     );
 
-    const data = {
-      source: "USGS FDSN Event Web Service",
+    const payload = {
+      source: result.source,
       generatedAt: new Date().toISOString(),
-      cached: false,
-      responseLimit: 20000,
-      mayBeCapped: result.features.length >= 20000,
+      periodYears: years,
+      minimumMagnitude: minmag,
+      recentWindowDays: windowDays,
+      returnedEvents: result.data.features.length,
+      mayBeCapped: result.mayBeCapped,
       analysis
     };
 
-    cache.set(key, {
-      savedAt: Date.now(),
-      data
+    setCached(key, payload, PATTERN_CACHE_TTL_MS);
+
+    res.json({
+      ...payload,
+      cached: false
     });
-
-    res.set("Cache-Control", "public, max-age=300");
-    res.json(data);
-
   } catch (error) {
-    console.error(
-      "Seismic pattern analysis failed:",
-      error.message
-    );
+    console.error("Patterns API error:", error.message);
 
     res.status(502).json({
-      error:
-        "Seismic pattern analysis is temporarily unavailable. Try a shorter period or a higher minimum magnitude."
+      error: "Unable to analyze earthquake patterns.",
+      details: error.message
     });
   }
 });
 
 // ==========================================
-// V1.4 HISTORICAL TIMELINE / HEATMAP API
+// API: EARTHQUAKE TIMELINE
 // ==========================================
 
 app.get("/api/timeline", async (req, res) => {
-  const years = validYears(req.query.years);
-  const minmag = validMagnitude(req.query.minmag, 2.5);
-  const key = `timeline:${years}:${minmag}`;
-  const cached = cache.get(key);
-
-  if (cached && Date.now() - cached.savedAt < TIMELINE_CACHE_TTL_MS) {
-    return res.json({ ...cached.data, cached: true });
-  }
-
   try {
+    const years = validYears(req.query.years, 5);
+    const minmag = validMagnitude(req.query.minmag, 2.5);
     const end = new Date();
     const start = new Date(end);
+
     start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const key = `timeline:${years}:${minmag}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
 
     const result = await fetchCatalog({
       start,
@@ -852,136 +1068,329 @@ app.get("/api/timeline", async (req, res) => {
 
     const monthly = new Map();
 
-    for (const feature of result.features) {
-      const props = feature.properties || {};
-      if (!props.time) continue;
+    for (const feature of result.data.features) {
+      const timestamp = feature.properties?.time;
 
-      const date = new Date(props.time);
+      if (!timestamp) continue;
 
-      const month =
-        `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+      const month = getMonthKey(timestamp);
 
-      monthly.set(month, (monthly.get(month) || 0) + 1);
+      monthly.set(
+        month,
+        (monthly.get(month) || 0) + 1
+      );
     }
 
-    const data = {
-      source: "USGS FDSN Event Web Service",
+    const monthlyCounts = Array.from(monthly.entries())
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([month, count]) => ({
+        month,
+        label: getMonthLabel(month),
+        count
+      }));
+
+    const payload = {
+      source: result.source,
       generatedAt: new Date().toISOString(),
-      cached: false,
       periodYears: years,
       minimumMagnitude: minmag,
-      responseLimit: 20000,
-      mayBeCapped: result.features.length >= 20000,
-      returnedEvents: result.features.length,
-
-      monthlyCounts: [...monthly.entries()]
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([month, count]) => ({ month, count })),
-
-      features: result.features
+      responseLimit: result.responseLimit,
+      mayBeCapped: result.mayBeCapped,
+      returnedEvents: result.data.features.length,
+      monthlyCounts,
+      features: result.data.features
     };
 
-    cache.set(key, { savedAt: Date.now(), data });
+    setCached(key, payload, TIMELINE_CACHE_TTL_MS);
 
-    res.set("Cache-Control", "public, max-age=300");
-    res.json(data);
-
+    res.json({
+      ...payload,
+      cached: false
+    });
   } catch (error) {
-    console.error(
-      "Earthquake timeline request failed:",
-      error.message
-    );
+    console.error("Timeline API error:", error.message);
 
     res.status(502).json({
-      error:
-        "Historical earthquake timeline is temporarily unavailable. Try a shorter period or a higher minimum magnitude."
+      error: "Unable to retrieve timeline data.",
+      details: error.message
     });
   }
 });
 
 // ==========================================
-// EARTHQUAKE SUMMARY API
+// API: SUMMARY
 // ==========================================
 
 app.get("/api/summary", async (req, res) => {
-  const days = validDays(req.query.days);
-
   try {
-    const data = await getEarthquakes({
+    const days = validDays(req.query.days);
+    const minmag = validMagnitude(req.query.minmag, 0);
+
+    const end = new Date();
+    const start = new Date(end.getTime() - days * 86400000);
+
+    const key = `summary:${days}:${minmag}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
       region: "philippines",
-      days,
-      minmag: 0
+      limit: 20000
     });
 
-    const events = data.features.map(
-      f => f.properties || {}
-    );
+    const features = result.data.features;
+    const magnitudes = features
+      .map(getMagnitude)
+      .filter(value => value !== null);
 
-    const magnitudes = events
-      .map(e => Number(e.mag))
-      .filter(Number.isFinite);
+    const largest = features.reduce((best, feature) => {
+      const mag = getMagnitude(feature);
 
-    const average = magnitudes.length
-      ? magnitudes.reduce((a, b) => a + b, 0) /
-        magnitudes.length
-      : null;
+      if (mag === null) return best;
 
-    const largest = events.reduce(
-      (best, e) =>
-        !best || Number(e.mag) > Number(best.mag)
-          ? e
-          : best,
-      null
-    );
+      return !best || mag > getMagnitude(best)
+        ? feature
+        : best;
+    }, null);
 
-    const byDay = {};
+    const payload = {
+      source: result.source,
+      generatedAt: new Date().toISOString(),
+      periodDays: days,
+      minimumMagnitude: minmag,
+      returnedEvents: features.length,
+      averageMagnitude: Number(average(magnitudes).toFixed(2)),
+      largestMagnitude: largest
+        ? getMagnitude(largest)
+        : null,
+      largestEvent: largest,
+      mayBeCapped: result.mayBeCapped
+    };
 
-    events.forEach(e => {
-      if (e.time) {
-        const day = new Date(e.time)
-          .toISOString()
-          .slice(0, 10);
-
-        byDay[day] = (byDay[day] || 0) + 1;
-      }
-    });
+    setCached(key, payload, LIVE_CACHE_TTL_MS);
 
     res.json({
-      periodDays: days,
-      totalEvents: events.length,
-
-      averageMagnitude: average === null
-        ? null
-        : Number(average.toFixed(2)),
-
-      largestEvent: largest
-        ? {
-            magnitude: largest.mag,
-            place: largest.place,
-            time: largest.time,
-            url: largest.url
-          }
-        : null,
-
-      dailyCounts: Object.entries(byDay)
-        .sort(([a], [b]) => a.localeCompare(b)),
-
-      note:
-        "This is a summary of recorded events, not a prediction of future earthquakes.",
-
-      generatedAt: new Date().toISOString()
+      ...payload,
+      cached: false
     });
-
   } catch (error) {
+    console.error("Summary API error:", error.message);
+
     res.status(502).json({
-      error:
-        "Unable to calculate the seismic activity summary."
+      error: "Unable to retrieve earthquake summary.",
+      details: error.message
     });
   }
 });
 
 // ==========================================
-// WEBSITE ROUTE
+// API: NCR EARTHQUAKE MONITORING
+// ==========================================
+
+app.get("/api/ncr", async (req, res) => {
+  try {
+    const days = validDays(req.query.days);
+    const minmag = validMagnitude(req.query.minmag, 0);
+
+    const end = new Date();
+    const start = new Date(end.getTime() - days * 86400000);
+
+    const key = `ncr:${days}:${minmag}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
+      region: "ncr",
+      limit: 20000
+    });
+
+    const analysis = buildNcrAnalysis(
+      result.data.features
+    );
+
+    const payload = {
+      source: result.source,
+      generatedAt: new Date().toISOString(),
+      periodDays: days,
+      minimumMagnitude: minmag,
+      returnedEvents: analysis.totalEvents,
+      responseLimit: result.responseLimit,
+      mayBeCapped: result.mayBeCapped,
+      geographicBounds: NCR_BOUNDS,
+      analysis
+    };
+
+    setCached(key, payload, NCR_CACHE_TTL_MS);
+
+    res.json({
+      ...payload,
+      cached: false
+    });
+  } catch (error) {
+    console.error("NCR API error:", error.message);
+
+    res.status(502).json({
+      error: "Unable to retrieve NCR earthquake data.",
+      details: error.message
+    });
+  }
+});
+
+// ==========================================
+// API: PHILIPPINE REGIONAL INTELLIGENCE
+// ==========================================
+
+app.get("/api/intelligence", async (req, res) => {
+  try {
+    const years = validYears(req.query.years, 5);
+    const minmag = validMagnitude(req.query.minmag, 2.5);
+
+    const end = new Date();
+    const start = new Date(end);
+
+    start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const key = `intelligence:${years}:${minmag}`;
+    const cached = getCached(key);
+
+    if (cached) {
+      return res.json({
+        ...cached,
+        cached: true
+      });
+    }
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
+      region: "philippines",
+      limit: 20000,
+      timeoutMs: 60000
+    });
+
+    const analysis = buildIntelligence(
+      result.data.features
+    );
+
+    const payload = {
+      source: result.source,
+      generatedAt: new Date().toISOString(),
+      periodYears: years,
+      minimumMagnitude: minmag,
+      responseLimit: result.responseLimit,
+      returnedEvents: result.data.features.length,
+      mayBeCapped: result.mayBeCapped,
+      analysis
+    };
+
+    setCached(
+      key,
+      payload,
+      INTELLIGENCE_CACHE_TTL_MS
+    );
+
+    res.json({
+      ...payload,
+      cached: false
+    });
+  } catch (error) {
+    console.error("Intelligence API error:", error.message);
+
+    res.status(502).json({
+      error: "Unable to retrieve Philippine intelligence data.",
+      details: error.message
+    });
+  }
+});
+
+// ==========================================
+// API: CSV EXPORT
+// ==========================================
+
+app.get("/api/export.csv", async (req, res) => {
+  try {
+    const days = validDays(req.query.days);
+    const minmag = validMagnitude(req.query.minmag, 0);
+    const region = req.query.region === "ncr"
+      ? "ncr"
+      : "philippines";
+
+    const end = new Date();
+    const start = new Date(end.getTime() - days * 86400000);
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
+      region,
+      limit: 20000
+    });
+
+    let features = result.data.features;
+
+    if (region === "ncr") {
+      features = features.filter(feature => {
+        const coordinates = getCoordinates(feature);
+
+        return coordinates &&
+          inNcrBounds(coordinates.lat, coordinates.lon);
+      });
+    }
+
+    const csv = buildCsv(features);
+
+    const filename = region === "ncr"
+      ? "cyxhunter-ncr-earthquakes.csv"
+      : "cyxhunter-philippines-earthquakes.csv";
+
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${filename}"`
+    );
+
+    res.setHeader("X-Data-Source", "USGS FDSN Event Web Service");
+    res.setHeader(
+      "X-Returned-Events",
+      String(features.length)
+    );
+    res.setHeader(
+      "X-May-Be-Capped",
+      String(result.mayBeCapped)
+    );
+
+    res.send("\uFEFF" + csv);
+  } catch (error) {
+    console.error("CSV export error:", error.message);
+
+    res.status(502).json({
+      error: "Unable to generate earthquake CSV export.",
+      details: error.message
+    });
+  }
+});
+
+// ==========================================
+// FRONTEND FALLBACK
 // ==========================================
 
 app.get("*", (_req, res) => {
@@ -991,11 +1400,11 @@ app.get("*", (_req, res) => {
 });
 
 // ==========================================
-// START SERVER
+// SERVER START
 // ==========================================
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse v1.4.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.6 running on port ${PORT}`
   );
 });
