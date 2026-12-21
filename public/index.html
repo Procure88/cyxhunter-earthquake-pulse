@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse</title>
+  <title>Cyxhunter Earthquake Pulse V1.6</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -55,6 +55,7 @@
     .heat-scale{display:flex;justify-content:space-between;width:150px;font-size:10px;color:var(--muted);margin-top:-7px}
     .heatmap-help{font-size:11px;color:var(--muted);line-height:1.5;margin-top:7px}
     .v14-summary{font-size:12px;color:var(--muted);margin:8px 0}
+    .intel-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}.intel-row strong{color:var(--text)}.ncr-event{padding:9px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.55}.ncr-event strong{color:var(--text)}
 
     @media(max-width:700px){.pattern-grid{grid-template-columns:1fr}.pattern-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.regional-row{grid-template-columns:100px minmax(50px,1fr) auto}}
 
@@ -113,6 +114,21 @@
     </div>
   </div>
 
+
+  <section class="panel intelligence-panel" style="margin-top:14px">
+    <div class="history-head"><div><h2>V1.6 Philippine Earthquake Intelligence Center</h2><div class="hint">Regional and province activity summaries based on USGS catalog place descriptions.</div></div><div class="history-controls"><select id="intelYears"><option value="1">Past 1 year</option><option value="5" selected>Past 5 years</option><option value="10">Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select><select id="intelMinMag"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadIntelligence">Load intelligence</button><button id="exportCsv" type="button">Download CSV</button></div></div>
+    <div id="intelStatus" class="v14-summary">Load regional and province summaries from the USGS catalog.</div><div id="intelWarning" class="notice" style="display:none;margin:8px 0"></div>
+    <div class="pattern-grid"><div class="pattern-subpanel"><h3>Regional recorded activity</h3><div id="intelRegions" class="places-list">Load intelligence to view regional counts.</div></div><div class="pattern-subpanel"><h3>Province mentions in catalog</h3><div id="intelProvinces" class="places-list">Province matches will appear here when identified in USGS place descriptions.</div></div></div>
+    <div class="timeline-note">Important: these are counts of recorded USGS events grouped using text in event place descriptions. Offshore events and ambiguous descriptions may be unclassified. These rankings are not earthquake-risk rankings.</div>
+  </section>
+
+  <section class="panel ncr-panel" style="margin-top:14px">
+    <div class="history-head"><div><h2>V1.6 NCR Earthquake Monitoring</h2><div class="hint">Metro Manila-focused view of recent USGS-recorded earthquakes.</div></div><div class="history-controls"><select id="ncrDays"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select><select id="ncrMinMag"><option value="0">All magnitudes</option><option value="2">M 2.0+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadNcr">Refresh NCR</button></div></div>
+    <div id="ncrStatus" class="v14-summary">NCR monitoring has not been loaded.</div><div id="ncrWarning" class="notice" style="margin:8px 0">The NCR search currently uses an approximate coordinate envelope, not a surveyed administrative boundary. The nearest NCR city is an estimate based on city-center distance. USGS may have limited local coverage; check PHIVOLCS for official Philippine bulletins.</div>
+    <div class="history-stats" id="ncrStats"><div class="history-stat"><span class="label">NCR-screened events</span><b>—</b></div><div class="history-stat"><span class="label">Largest magnitude</span><b>—</b></div><div class="history-stat"><span class="label">Average magnitude</span><b>—</b></div></div>
+    <div class="pattern-grid"><div class="pattern-subpanel"><h3>Recent NCR-screened events</h3><div id="ncrEvents" class="places-list">Load NCR records to view events.</div></div><div class="pattern-subpanel"><h3>NCR event map</h3><div id="ncrMap" style="height:340px;border-radius:9px;overflow:hidden;background:#17243a"></div></div></div>
+    <div class="timeline-note">Nearest city labels are approximate and do not mean the earthquake occurred inside that city. Earthquakes may be felt far from their epicenters. This panel is informational, not an alert or prediction service.</div>
+  </section>
 
   <section class="panel timeline-panel">
     <div class="history-head">
@@ -216,10 +232,6 @@
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
-  // Keep density colors beneath event markers so both layers remain readable.
-  map.createPane("heatmapPane");
-  map.getPane("heatmapPane").style.zIndex = 350;
-  map.getPane("heatmapPane").style.pointerEvents = "none";
   const canvasRenderer = L.canvas({ padding: 0.5 });
   const markers = L.layerGroup().addTo(map);
   const timelineMarkers = L.layerGroup();
@@ -246,19 +258,18 @@
     }
     if (activeHeatPoints.length && typeof L.heatLayer === "function") {
       heatLayer = L.heatLayer(activeHeatPoints, {
-        pane: "heatmapPane",
-        radius: 48,
-        blur: 38,
+        radius: 34,
+        blur: 26,
         maxZoom: 10,
         max: 1,
-        minOpacity: 0.48,
-        gradient: {0.10:"#2166ac",0.30:"#67a9cf",0.50:"#f7f7a1",0.70:"#fdae61",1:"#d73027"}
+        minOpacity: 0.38,
+        gradient: {0.15:"#2b83ba",0.35:"#abdda4",0.55:"#ffffbf",0.75:"#fdae61",1:"#d7191c"}
       });
       if (heatmapVisible) heatLayer.addTo(map);
     }
     $("heatmapHelp").textContent = heatmapVisible
       ? `Heatmap on · ${activeHeatPoints.length.toLocaleString()} recorded epicenters represented. Red areas indicate higher concentration in this selected dataset, not higher earthquake risk.`
-      : "Heatmap is off. Turn it on to view recorded-event concentration. Warm colors show more nearby catalog events, not greater hazard or a prediction.";
+      : "Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.";
   }
   function resetMapView() {
     if ($("region").value === "world") {
@@ -483,7 +494,7 @@
     $("toggleHeatmap").textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
     $("heatmapHelp").textContent = heatmapVisible
       ? `Heatmap on · ${activeHeatPoints.length.toLocaleString()} recorded epicenters represented. Red areas indicate higher concentration in this selected dataset, not higher earthquake risk.`
-      : "Heatmap is off. Turn it on to view recorded-event concentration. Warm colors show more nearby catalog events, not greater hazard or a prediction.";
+      : "Heatmap is off. Turn it on to view the concentration of recorded earthquakes. This is not a hazard or prediction map.";
   }
 
   function startTimelinePlayback() {
@@ -653,6 +664,41 @@
   load();
   window.addEventListener("resize", () => map.invalidateSize());
   setInterval(load, 5 * 60 * 1000);
+
+  // V1.6 Philippine Intelligence and NCR tools
+  let ncrMapInstance=null, ncrLayer=null;
+  async function loadIntelligence(){
+    const btn=$("loadIntelligence");btn.disabled=true;btn.textContent="Loading…";
+    $("intelStatus").textContent="Requesting historical Philippine catalog summaries…";$("intelWarning").style.display="none";
+    try{
+      const params=new URLSearchParams({years:$("intelYears").value,minmag:$("intelMinMag").value});
+      const response=await fetch(`/api/intelligence?${params}`);const data=await response.json();if(!response.ok)throw new Error(data.error||"Intelligence request failed");
+      $("intelStatus").textContent=`${Number(data.returnedEvents).toLocaleString()} USGS catalog events · Past ${data.periodYears} years · M${Number(data.minimumMagnitude).toFixed(1)}+ · Updated ${new Date(data.generatedAt).toLocaleString()}${data.cached?" · Cached":""}`;
+      const renderRows=(items,key)=>items.length?items.map(x=>`<div class="intel-row"><span>${escapeHtml(x[key])}</span><strong>${Number(x.count).toLocaleString()}</strong></div>`).join(""):'<div class="empty">No confidently matched entries in this catalog response.</div>';
+      $("intelRegions").innerHTML=renderRows(data.regionalCounts||[],"region");$("intelProvinces").innerHTML=renderRows(data.provinceCounts||[],"province");
+      if(data.mayBeCapped){$("intelWarning").textContent="The USGS response reached its 20,000-event limit; the ranking may be incomplete.";$("intelWarning").style.display="block";}
+      $("intelStatus").title=data.classificationNote||"";
+    }catch(error){$("intelStatus").textContent=error.message;}finally{btn.disabled=false;btn.textContent="Load intelligence";}
+  }
+  async function loadNcr(){
+    const btn=$("loadNcr");btn.disabled=true;btn.textContent="Loading…";$("ncrStatus").textContent="Searching recent USGS records in the approximate NCR area…";
+    try{
+      const params=new URLSearchParams({days:$("ncrDays").value,minmag:$("ncrMinMag").value});const response=await fetch(`/api/ncr?${params}`);const data=await response.json();if(!response.ok)throw new Error(data.error||"NCR request failed");
+      const features=data.features||[], mags=features.map(f=>Number(f.properties?.mag)).filter(Number.isFinite), largest=features.reduce((a,f)=>!a||Number(f.properties?.mag)>Number(a.properties?.mag)?f:a,null);
+      const avg=mags.length?mags.reduce((a,b)=>a+b,0)/mags.length:null;
+      $("ncrStatus").textContent=`${features.length.toLocaleString()} events screened · Last ${data.days} days · M${Number(data.minimumMagnitude).toFixed(1)}+ · Updated ${new Date(data.generatedAt).toLocaleString()}${data.cached?" · Cached":""}`;
+      $("ncrStats").innerHTML=[["NCR-screened events",features.length.toLocaleString()],["Largest magnitude",largest?Number(largest.properties.mag).toFixed(1):"—"],["Average magnitude",avg===null?"—":avg.toFixed(2)]].map(([a,b])=>`<div class="history-stat"><span class="label">${a}</span><b>${b}</b></div>`).join("");
+      $("ncrEvents").innerHTML=features.length?features.slice().sort((a,b)=>(b.properties?.time||0)-(a.properties?.time||0)).slice(0,30).map(f=>{const p=f.properties||{},c=f.geometry?.coordinates||[],city=p.ncrNearestCity||{};return `<div class="ncr-event"><strong>M${fmt(p.mag)} · ${escapeHtml(p.place||"Location unavailable")}</strong><br>${p.time?dateFmt(p.time):"Time unavailable"} · Depth ${Number.isFinite(Number(c[2]))?Number(c[2]).toFixed(1)+" km":"unknown"}<br>Nearest NCR city estimate: ${escapeHtml(city.name||"Unavailable")} (${city.distanceKm??"—"} km from city center) · <a href="${escapeHtml(p.url||"https://earthquake.usgs.gov/")}" target="_blank" rel="noopener">USGS details</a></div>`;}).join(""):'<div class="empty">No events matched the current approximate NCR screen and filters.</div>';
+      if(!ncrMapInstance){ncrMapInstance=L.map("ncrMap").setView([14.58,121.03],10);L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:18,attribution:"&copy; OpenStreetMap"}).addTo(ncrMapInstance);ncrLayer=L.layerGroup().addTo(ncrMapInstance);}else{ncrLayer.clearLayers();}
+      features.forEach(f=>{const c=f.geometry?.coordinates||[],lon=Number(c[0]),lat=Number(c[1]),p=f.properties||{};if(!Number.isFinite(lat)||!Number.isFinite(lon))return;L.circleMarker([lat,lon],{radius:Math.max(5,Math.min(12,5+(Number(p.mag)||0))),color:"#ffbd59",fillColor:"#f08b42",fillOpacity:.8,weight:1}).bindPopup(`<b>M${fmt(p.mag)}</b><br>${escapeHtml(p.place||"Unknown location")}<br>${p.time?dateFmt(p.time):""}`).addTo(ncrLayer);});
+      setTimeout(()=>ncrMapInstance.invalidateSize(),100);
+    }catch(error){$("ncrStatus").textContent=error.message;}finally{btn.disabled=false;btn.textContent="Refresh NCR";}
+  }
+  $("loadIntelligence").addEventListener("click",loadIntelligence);
+  $("loadNcr").addEventListener("click",loadNcr);
+  $("exportCsv").addEventListener("click",()=>{const params=new URLSearchParams({region:$("region").value,days:$("days").value,minmag:$("minmag").value});window.location.href=`/api/export.csv?${params}`;});
+  loadIntelligence();loadNcr();
+
 </script>
 </body>
 </html>
