@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V1.7</title>
+  <title>Cyxhunter Earthquake Pulse V1.7.3</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -555,30 +555,62 @@
     if(values.length>12){ctx.fillStyle="#aebed1";ctx.font="9px Inter,Arial";ctx.fillText(labels[0]||"",left,height-10);ctx.textAlign="right";ctx.fillText(labels[labels.length-1]||"",width-right,height-10)}
   }
   async function loadHistory(){
-    const btn=$("loadHistory");btn.disabled=true;btn.textContent="Analyzing…";
+    const btn=$("loadHistory");
+    btn.disabled=true;
+    btn.textContent="Analyzing…";
     $("historyStatus").textContent="Requesting historical records from USGS. Longer periods may take a little longer.";
-    $("historyStats").innerHTML="";$("historyWarning").style.display="none";
+    $("historyStats").innerHTML="";
+    $("historyWarning").style.display="none";
     try{
-      const years=$("historyYears").value,minmag=$("historyMinMag").value;
+      const years=Number($("historyYears").value);
+      const minmag=Number($("historyMinMag").value);
       const response=await fetch(`/api/history?years=${encodeURIComponent(years)}&minmag=${encodeURIComponent(minmag)}`);
-      const data=await response.json();if(!response.ok)throw new Error(data.error||"Historical query failed");
-      const a=data.analysis;
-      $("historyStatus").textContent=`Analysis covers the past ${a.periodYears} year(s), minimum magnitude ${a.minimumMagnitude.toFixed(1)}+, updated ${new Date(data.generatedAt).toLocaleString()}. ${data.cached?"Cached result":"Fresh catalog result"}.`;
+      const data=await response.json();
+      if(!response.ok) throw new Error(data.error||"Historical query failed");
+
+      // V1.7.2 returns periodYears/minimumMagnitude at the response root.
+      // Keep fallbacks for older API response shapes and never call toFixed on undefined.
+      const a=data.analysis||{};
+      const periodYears=Number(data.periodYears ?? a.periodYears ?? years);
+      const minimumMagnitude=Number(data.minimumMagnitude ?? a.minimumMagnitude ?? minmag);
+      const returnedEvents=Number(a.returnedEvents ?? data.returnedEvents ?? 0);
+      const averageMagnitude=a.averageMagnitude;
+      const monthly=Array.isArray(a.monthlyCounts)?a.monthlyCounts:[];
+      const magnitudeSource=a.magnitudeDistribution ?? a.magnitudeBands ?? {};
+      const depthSource=a.depthDistribution ?? a.depthBands ?? {};
+      const toChartRows=value=>Array.isArray(value)
+        ? value.map(x=>({label:String(x.band ?? x.label ?? "Unknown"),count:Number(x.count)||0}))
+        : Object.entries(value&&typeof value==="object"?value:{}).map(([label,count])=>({label,count:Number(count)||0}));
+      const magnitudeRows=toChartRows(magnitudeSource);
+      const depthRows=toChartRows(depthSource);
+      const places=Array.isArray(a.frequentPlaces)?a.frequentPlaces:
+        (Array.isArray(a.mostFrequentCatalogPlaceLabels)?a.mostFrequentCatalogPlaceLabels:[]);
+      const safeNumber=(value,digits=1)=>Number.isFinite(Number(value))?Number(value).toFixed(digits):"—";
+
+      $("historyStatus").textContent=`Analysis covers the past ${periodYears} year(s), minimum magnitude ${safeNumber(minimumMagnitude,1)}+, updated ${data.generatedAt?new Date(data.generatedAt).toLocaleString():"time unavailable"}. ${data.cached?"Cached result":"Fresh catalog result"}.`;
       $("historyStats").innerHTML=[
-        ["Returned catalog events",a.returnedEvents.toLocaleString()],
-        ["Average magnitude",a.averageMagnitude===null?"—":a.averageMagnitude.toFixed(2)],
-        ["Monthly data points",a.monthlyCounts.length.toLocaleString()]
+        ["Returned catalog events",returnedEvents.toLocaleString()],
+        ["Average magnitude",averageMagnitude==null?"—":safeNumber(averageMagnitude,2)],
+        ["Monthly data points",monthly.length.toLocaleString()]
       ].map(([label,value])=>`<div class="history-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
-      if(data.mayBeCapped){$("historyWarning").textContent="The USGS response reached the 20,000-event limit. This result may not include every event in the selected period. Increase the minimum magnitude or shorten the period for a more complete response.";$("historyWarning").style.display="block";}
-      const monthly=a.monthlyCounts||[];
-      drawBarChart("monthlyChart",monthly.map(x=>x.month),monthly.map(x=>x.count),"#37b6a4");
-      drawBarChart("magnitudeChart",a.magnitudeBands.map(x=>x.band),a.magnitudeBands.map(x=>x.count),"#f2a65a");
-      drawBarChart("depthChart",a.depthBands.map(x=>x.band),a.depthBands.map(x=>x.count),"#72a8e8",true);
-      const places=a.mostFrequentCatalogPlaceLabels||[];
-      $("placesList").innerHTML=places.length?places.map(x=>`<div class="place-row"><span>${String(x.place).replace(/[<>&"]/g,ch=>({"<":"&lt;",">":"&gt;","&":"&amp;",'"':"&quot;"}[ch]))}</span><strong>${x.count.toLocaleString()}</strong></div>`).join(""):'No place labels returned.';
-      $("historyFootnote").textContent=a.note;
-    }catch(error){$("historyStatus").textContent=error.message;}
-    finally{btn.disabled=false;btn.textContent="Analyze history";}
+
+      if(data.mayBeCapped){
+        $("historyWarning").textContent="The USGS response reached the 20,000-event limit. This result may not include every event in the selected period. Increase the minimum magnitude or shorten the period for a more complete response.";
+        $("historyWarning").style.display="block";
+      }
+      drawBarChart("monthlyChart",monthly.map(x=>x.label||x.month||""),monthly.map(x=>Number(x.count)||0),"#37b6a4");
+      drawBarChart("magnitudeChart",magnitudeRows.map(x=>x.label),magnitudeRows.map(x=>x.count),"#f2a65a");
+      drawBarChart("depthChart",depthRows.map(x=>x.label),depthRows.map(x=>x.count),"#72a8e8",true);
+      $("placesList").innerHTML=places.length?places.map(x=>`<div class="place-row"><span>${escapeHtml(x.place||"Unknown")}</span><strong>${Number(x.count||0).toLocaleString()}</strong></div>`).join(""):'<div class="empty">No place labels returned.</div>';
+      $("historyFootnote").textContent=a.note||"Historical summaries are calculated from the returned USGS catalog records. Catalog completeness, magnitude thresholds, and the 20,000-event response limit may affect totals. Descriptive statistics are not earthquake forecasts or predictions.";
+    }catch(error){
+      $("historyStatus").textContent=`Historical analysis could not be displayed: ${error.message}`;
+      $("historyWarning").textContent="Check the API response and try again. The rest of the earthquake dashboard remains available.";
+      $("historyWarning").style.display="block";
+    }finally{
+      btn.disabled=false;
+      btn.textContent="Analyze history";
+    }
   }
 
   function escapeHtml(value) {
