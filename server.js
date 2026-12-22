@@ -140,7 +140,7 @@ async function loadBoundaryData(force = false) {
       unmatchedParentCodes,
       source: "NAMRIA and PSA administrative boundaries via OCHA COD-AB, distributed by Philippines JSON Maps"
     };
-    console.log(`V1.7.2 geographic boundaries loaded: ${regionLookup.size} regions, ${allAreas.length} province/district polygons, ${unmatchedParentCodes.length} unmatched parent codes.`);
+    console.log(`V1.7.4 geographic boundaries loaded: ${regionLookup.size} regions, ${allAreas.length} province/district polygons, ${unmatchedParentCodes.length} unmatched parent codes.`);
     return boundaryCache;
   })();
   try { return await boundaryPromise; }
@@ -1079,7 +1079,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.2",
+    version: "1.7.4",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1089,7 +1089,8 @@ app.get("/api/health", (_req, res) => {
       "Earthquake timeline",
       "Philippine regional intelligence",
       "NCR earthquake screening",
-      "CSV export"
+      "CSV export",
+      "Historical earthquake CSV export"
     ]
   });
 });
@@ -1206,6 +1207,84 @@ app.get("/api/history", async (req, res) => {
 
     res.status(502).json({
       error: "Unable to retrieve historical earthquake data.",
+      details: error.message
+    });
+  }
+});
+
+// ==========================================
+// API: HISTORICAL CATALOG CSV EXPORT
+// ==========================================
+
+app.get("/api/history/export.csv", async (req, res) => {
+  try {
+    const years = validYears(req.query.years);
+    const minmag = validMagnitude(req.query.minmag, 4);
+    const end = new Date();
+    const start = new Date(end);
+    start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const result = await fetchCatalog({
+      start,
+      end,
+      minmag,
+      region: "philippines",
+      limit: 20000,
+      timeoutMs: 60000
+    });
+
+    const headers = [
+      "USGS Event ID",
+      "Date and Time UTC",
+      "Magnitude",
+      "Magnitude Type",
+      "Latitude",
+      "Longitude",
+      "Depth km",
+      "Place",
+      "Event Type",
+      "Review Status",
+      "USGS Source Network",
+      "USGS Event URL"
+    ];
+    const rows = [headers.map(csvEscape).join(",")];
+
+    for (const feature of result.data.features) {
+      const p = feature.properties || {};
+      const coordinates = getCoordinates(feature);
+      const timestamp = Number(p.time);
+      const updated = Number(p.updated);
+      const row = [
+        feature.id || "",
+        Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : "",
+        p.mag ?? "",
+        p.magType || "",
+        coordinates?.lat ?? "",
+        coordinates?.lon ?? "",
+        coordinates?.depth ?? "",
+        p.place || "",
+        p.type || "",
+        p.status || "",
+        p.net || "",
+        p.url || ""
+      ];
+      rows.push(row.map(csvEscape).join(","));
+    }
+
+    const filename = `cyxhunter-historical-earthquakes-${years}years-M${String(minmag).replace(".", "_")}-plus.csv`;
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("X-Data-Source", "USGS FDSN Event Web Service");
+    res.setHeader("X-Returned-Events", String(result.data.features.length));
+    res.setHeader("X-Response-Limit", String(result.responseLimit));
+    res.setHeader("X-May-Be-Capped", String(result.mayBeCapped));
+    res.setHeader("X-Period-Years", String(years));
+    res.setHeader("X-Minimum-Magnitude", String(minmag));
+    res.send("\uFEFF" + rows.join("\r\n"));
+  } catch (error) {
+    console.error("Historical CSV export error:", error.message);
+    res.status(502).json({
+      error: "Unable to generate historical earthquake CSV export.",
       details: error.message
     });
   }
@@ -1553,7 +1632,7 @@ app.get("/api/ncr", async (req, res) => {
     setCached(key, payload, NCR_CACHE_TTL_MS);
     res.json({ ...payload, cached: false });
   } catch (error) {
-    console.error("V1.7.2 NCR error:", error);
+    console.error("V1.7.4 NCR error:", error);
     res.status(503).json({
       error: "NCR geographic screening is temporarily unavailable.",
       details: error.message
@@ -1663,6 +1742,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.7.2 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.7.4 running on port ${PORT}`
   );
 });
