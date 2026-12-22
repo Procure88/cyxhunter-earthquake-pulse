@@ -1093,11 +1093,12 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.6",
+    version: "1.7.7",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
       "Live earthquake monitoring",
+      "Region-aware live earthquake monitoring (Philippines and Worldwide)",
       "Historical analysis",
       "Seismic pattern screening",
       "Earthquake timeline",
@@ -1118,12 +1119,27 @@ app.get("/api/earthquakes", async (req, res) => {
   try {
     const days = validDays(req.query.days);
     const minmag = validMagnitude(req.query.minmag, 0);
+    const requestedRegion = String(req.query.region || "philippines").toLowerCase();
+
+    // Keep the accepted values explicit. Unknown values must never silently
+    // fall back to a different geographic dataset.
+    if (!["philippines", "world"].includes(requestedRegion)) {
+      return res.status(400).json({
+        error: "Invalid geographic scope. Use region=philippines or region=world.",
+        allowedRegions: ["philippines", "world"]
+      });
+    }
+
+    const region = requestedRegion;
     const end = new Date();
     const start = new Date(end.getTime() - days * 86400000);
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
 
-    const key = `live:${days}:${minmag}`;
-    const cached = getCached(key);
-        if (cached) {
+    // Geographic scope is part of the cache key so Worldwide and Philippines
+    // can never receive each other's cached responses.
+    const key = `live:${region}:${days}:${minmag}`;
+    const cached = forceRefresh ? null : getCached(key);
+    if (cached) {
       return res.json({
         ...cached,
         cached: true
@@ -1134,16 +1150,20 @@ app.get("/api/earthquakes", async (req, res) => {
       start,
       end,
       minmag,
-      region: "philippines",
+      region,
       limit: 20000
     });
 
     const payload = {
       source: result.source,
       generatedAt: new Date().toISOString(),
+      region,
+      geographicScope: region === "world" ? "Worldwide" : "Philippines bounding box",
+      queryBounds: region === "philippines" ? { ...REGIONS.philippines } : null,
       periodDays: days,
       minimumMagnitude: minmag,
       returnedEvents: result.data.features.length,
+      responseLimit: result.responseLimit,
       mayBeCapped: result.mayBeCapped,
       features: result.data.features
     };
