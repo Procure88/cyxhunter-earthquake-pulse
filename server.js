@@ -1093,7 +1093,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.5",
+    version: "1.7.6",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1827,6 +1827,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.7.5 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.7.5 running on port ${PORT} (V1.7.6)`
   );
 });
