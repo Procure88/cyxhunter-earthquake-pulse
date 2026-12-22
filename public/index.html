@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V1.7.5</title>
+  <title>Cyxhunter Earthquake Pulse V1.7.6</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -48,6 +48,14 @@
     .v14-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
     .v14-tools select,.v14-tools button{font-size:12px;padding:8px 10px}
     .timeline-panel{margin-top:14px}
+    .timeline-layout{display:grid;grid-template-columns:minmax(280px,.9fr) minmax(0,1.35fr);gap:14px;margin-top:14px;align-items:stretch}
+    .timeline-controls-panel,.timeline-map-panel{background:#0e192a;border:1px solid var(--line);border-radius:11px;padding:14px;min-width:0}
+    .timeline-map-panel h3,.timeline-controls-panel h3{font-size:12px;margin:0 0 10px;color:#dce8f7}
+    #timelineMap{height:440px;width:100%;border-radius:9px;overflow:hidden;background:#17243a;z-index:1}
+    .timeline-map-tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:9px}
+    .timeline-map-tools button{font-size:11px;padding:7px 9px}
+    .timeline-map-caption{font-size:10px;color:var(--muted);line-height:1.5;margin-top:8px}
+    @media(max-width:850px){.timeline-layout{grid-template-columns:1fr}#timelineMap{height:380px}}
     .timeline-slider{width:100%;accent-color:#37b6a4}
     .timeline-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:6px}
     .timeline-note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px}
@@ -157,16 +165,27 @@
     </div>
     <div id="timelineStatus" class="v14-summary">Choose a period and select Load timeline.</div>
     <div id="timelineWarning" class="notice" style="display:none;margin:8px 0"></div>
-    <div class="v14-tools">
-      <button id="timelinePlay" type="button" disabled>Play</button>
-      <button id="timelinePrev" type="button" disabled>Previous month</button>
-      <button id="timelineNext" type="button" disabled>Next month</button>
-      <span class="hint" id="timelineMonthLabel">No month selected</span>
+    <div class="timeline-layout">
+      <div class="timeline-controls-panel">
+        <h3>Monthly playback controls</h3>
+        <div class="v14-tools" style="margin-top:0">
+          <button id="timelinePlay" type="button" disabled>Play</button>
+          <button id="timelinePrev" type="button" disabled>Previous month</button>
+          <button id="timelineNext" type="button" disabled>Next month</button>
+        </div>
+        <div class="hint" id="timelineMonthLabel">No month selected</div>
+        <input id="timelineSlider" class="timeline-slider" type="range" min="0" max="0" value="0" disabled aria-label="Timeline month" style="margin-top:18px">
+        <div class="timeline-meta"><span id="timelineStartLabel">Start</span><span id="timelineCount">0 events in selected month</span><span id="timelineEndLabel">End</span></div>
+        <div class="heat-legend"><span>Heatmap intensity</span><span class="heat-gradient"></span><span>Lower to higher concentration</span></div>
+        <div class="timeline-note">Playback displays catalog events for the selected month. The heatmap shows the geographic concentration of those recorded epicenters. Results depend on catalog coverage and the selected magnitude threshold; they are not forecasts, hazard maps, or official warnings.</div>
+      </div>
+      <div class="timeline-map-panel">
+        <div class="timeline-map-tools"><h3 style="margin:0">Interactive earthquake map</h3><div><button id="timelineMapHeatmap" type="button">Show heatmap</button> <button id="timelineMapReset" type="button">Reset map</button></div></div>
+        <div id="timelineMap" aria-label="Interactive map of recorded earthquakes for the selected timeline month"></div>
+        <div class="map-legend"><span><i class="legend-dot" style="background:#4ab6a5"></i>M below 2</span><span><i class="legend-dot" style="background:#f2c14e"></i>M 2–3.9</span><span><i class="legend-dot" style="background:#f28e45"></i>M 4–5.9</span><span><i class="legend-dot" style="background:#e34d59"></i>M 6+</span></div>
+        <div class="timeline-map-caption" id="timelineMapCaption">Load the timeline to display recorded epicenters for the selected month. Select a marker for event details.</div>
+      </div>
     </div>
-    <input id="timelineSlider" class="timeline-slider" type="range" min="0" max="0" value="0" disabled aria-label="Timeline month">
-    <div class="timeline-meta"><span id="timelineStartLabel">Start</span><span id="timelineCount">0 events in selected month</span><span id="timelineEndLabel">End</span></div>
-    <div class="heat-legend"><span>Heatmap intensity</span><span class="heat-gradient"></span><span>Lower to higher concentration</span></div>
-    <div class="timeline-note">Playback displays catalog events for the selected month. The heatmap shows the geographic concentration of those recorded epicenters. Results depend on catalog coverage and the selected magnitude threshold; they are not forecasts, hazard maps, or official warnings.</div>
   </section>
 
   <section class="panel history-panel" style="margin-top:14px">
@@ -188,7 +207,7 @@
 
   <section class="panel sequence-panel">
     <div class="history-head">
-      <div><h2 style="margin:0 0 5px">V1.7.5 Historical Earthquake Sequence Identification</h2><div class="hint">Groups of nearby recorded earthquakes within selected distance and time windows</div></div>
+      <div><h2 style="margin:0 0 5px">V1.7.6 Historical Earthquake Sequence Identification</h2><div class="hint">Groups of nearby recorded earthquakes within selected distance and time windows</div></div>
       <div class="sequence-controls">
         <select id="sequenceYears" aria-label="Sequence analysis period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10">Past 10 years</option><option value="20">Past 20 years</option><option value="30" selected>Past 30 years</option></select>
         <select id="sequenceMinMag" aria-label="Sequence minimum magnitude"><option value="2">M 2.0+</option><option value="2.5">M 2.5+</option><option value="3">M 3.0+</option><option value="4" selected>M 4.0+</option><option value="5">M 5.0+</option></select>
@@ -258,6 +277,12 @@
   const canvasRenderer = L.canvas({ padding: 0.5 });
   const markers = L.layerGroup().addTo(map);
   const timelineMarkers = L.layerGroup();
+  const timelineMap = L.map("timelineMap", { zoomControl:true, minZoom:3, maxZoom:12 });
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom:18, attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(timelineMap);
+  timelineMap.setView([12.5,122.0],5);
+  const timelineMapMarkers = L.layerGroup().addTo(timelineMap);
+  let timelineMapHeatLayer = null;
+  let timelineMapHeatVisible = false;
   let heatLayer = null;
   let activeHeatPoints = [];
   let timelineData = null;
@@ -424,12 +449,11 @@
     const item = timelineData.monthlyCounts[index];
     if (!item) return;
     const monthFeatures = getTimelineMonthFeatures(item.month);
-    markers.clearLayers();
-    map.removeLayer(markers);
-    timelineMarkers.clearLayers();
-    timelineMarkers.addTo(map);
-
+    timelineMapMarkers.clearLayers();
     const heatPoints = [];
+    const bounds = [];
+    let plotted = 0;
+
     monthFeatures.forEach(feature => {
       const coords = feature.geometry?.coordinates || [];
       const lon = Number(coords[0]), lat = Number(coords[1]);
@@ -437,28 +461,46 @@
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
       const mag = Number(props.mag) || 0;
       heatPoints.push([lat, lon, 1]);
-
+      bounds.push([lat, lon]);
+      plotted++;
       const marker = L.circleMarker([lat, lon], {
-        renderer: canvasRenderer,
         radius: markerRadius(mag),
         color: colorFor(mag),
         fillColor: colorFor(mag),
-        fillOpacity: 0.85,
+        fillOpacity: 0.88,
         weight: 1.2
       });
       const safePlace = escapeHtml(props.place || "Location unavailable");
-      marker.bindPopup(`<strong>Magnitude ${fmt(mag)}</strong><br>${safePlace}<br>${props.time ? dateFmt(props.time) : "Time unavailable"}`);
-      marker.addTo(timelineMarkers);
+      const eventUrl = props.url ? `<br><a href="${escapeHtml(props.url)}" target="_blank" rel="noopener">Open USGS event</a>` : "";
+      marker.bindPopup(`<strong>Magnitude ${fmt(mag)}</strong><br>${safePlace}<br>${props.time ? dateFmt(props.time) : "Time unavailable"}<br>Depth: ${Number.isFinite(Number(coords[2])) ? Number(coords[2]).toFixed(1) + " km" : "Unavailable"}${eventUrl}`);
+      marker.addTo(timelineMapMarkers);
     });
 
-    setHeatmap(heatPoints);
+    if (timelineMapHeatLayer) {
+      timelineMap.removeLayer(timelineMapHeatLayer);
+      timelineMapHeatLayer = null;
+    }
+    if (heatPoints.length && typeof L.heatLayer === "function") {
+      timelineMapHeatLayer = L.heatLayer(heatPoints, {
+        radius:30, blur:22, maxZoom:10, max:1, minOpacity:0.35,
+        gradient:{0.15:"#2b83ba",0.35:"#abdda4",0.55:"#ffffbf",0.75:"#fdae61",1:"#d7191c"}
+      });
+      if (timelineMapHeatVisible) timelineMapHeatLayer.addTo(timelineMap);
+    }
 
     const date = new Date(`${item.month}-01T00:00:00Z`);
-    $("timelineMonthLabel").textContent = date.toLocaleDateString(undefined, {year:"numeric",month:"long",timeZone:"UTC"});
+    const monthLabel = date.toLocaleDateString(undefined, {year:"numeric",month:"long",timeZone:"UTC"});
+    $("timelineMonthLabel").textContent = monthLabel;
     $("timelineCount").textContent = `${monthFeatures.length.toLocaleString()} events in selected month`;
     $("timelineSlider").value = String(index);
     $("timelinePrev").disabled = index <= 0;
     $("timelineNext").disabled = index >= timelineData.monthlyCounts.length - 1;
+    $("timelineMapCaption").textContent = `${monthLabel} · ${plotted.toLocaleString()} mapped USGS epicenters. Select a marker to inspect its event details.`;
+    if (!timelineMap._hasShownTimeline && bounds.length) {
+      timelineMap.fitBounds(bounds, {padding:[18,18], maxZoom:7});
+      timelineMap._hasShownTimeline = true;
+    }
+    setTimeout(() => timelineMap.invalidateSize(), 80);
   }
 
   async function loadTimeline() {
@@ -495,10 +537,11 @@
       $("timelineEndLabel").textContent = months.length ? months[months.length - 1].month : "No data";
       if (months.length) renderTimelineMonth();
       else {
-        timelineMarkers.clearLayers();
-        if (heatLayer) map.removeLayer(heatLayer);
+        timelineMapMarkers.clearLayers();
+        if (timelineMapHeatLayer) timelineMap.removeLayer(timelineMapHeatLayer);
         $("timelineMonthLabel").textContent = "No events found";
         $("timelineCount").textContent = "0 events";
+        $("timelineMapCaption").textContent = "No recorded events matched this period and magnitude threshold.";
       }
     } catch (error) {
       $("timelineStatus").textContent = `${error.message} Please try again shortly.`;
@@ -558,6 +601,24 @@
     stopTimelinePlayback();
     $("timelineSlider").value = String(Math.min(Number($("timelineSlider").max), Number($("timelineSlider").value) + 1));
     renderTimelineMonth();
+  });
+  $("timelineMapHeatmap").addEventListener("click", () => {
+    timelineMapHeatVisible = !timelineMapHeatVisible;
+    if (timelineMapHeatLayer) {
+      if (timelineMapHeatVisible) timelineMapHeatLayer.addTo(timelineMap);
+      else timelineMap.removeLayer(timelineMapHeatLayer);
+    }
+    $("timelineMapHeatmap").textContent = timelineMapHeatVisible ? "Hide heatmap" : "Show heatmap";
+  });
+  $("timelineMapReset").addEventListener("click", () => {
+    if (timelineMap._hasShownTimeline && timelineData) {
+      const item = timelineData.monthlyCounts[Number($("timelineSlider").value)];
+      const features = item ? getTimelineMonthFeatures(item.month) : [];
+      const points = features.map(f => f.geometry?.coordinates || []).filter(c => Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]))).map(c => [Number(c[1]),Number(c[0])]);
+      if (points.length) timelineMap.fitBounds(points,{padding:[18,18],maxZoom:7});
+      else timelineMap.setView([12.5,122.0],5);
+    } else timelineMap.setView([12.5,122.0],5);
+    setTimeout(() => timelineMap.invalidateSize(),80);
   });
 
   function drawBarChart(canvasId, labels, values, color, rotate=false) {
