@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V1.7.3</title>
+  <title>Cyxhunter Earthquake Pulse V1.7.5</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -44,6 +44,7 @@
 
     .pattern-panel{margin-top:14px}.pattern-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.pattern-controls select,.pattern-controls button{font-size:12px;padding:8px 10px}.pattern-status{font-size:11px;color:var(--muted);margin:12px 0}.pattern-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.pattern-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.pattern-stat b{display:block;font-size:21px;margin-top:6px;overflow-wrap:anywhere}.activity-box{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:14px;margin:12px 0}.activity-status{font-size:17px;font-weight:800;margin:5px 0 8px}.pattern-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.pattern-subpanel{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.pattern-subpanel h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.pattern-subpanel canvas{width:100%;height:190px;display:block}.cluster-card{padding:10px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.65}.cluster-card:last-child{border-bottom:0}.cluster-card strong{font-size:12px}.regional-row{display:grid;grid-template-columns:minmax(110px,1fr) 2fr auto;gap:9px;align-items:center;font-size:11px;margin:11px 0;color:var(--muted)}.regional-track{height:9px;background:#263750;border-radius:10px;overflow:hidden}.regional-fill{height:100%;background:#37b6a4;border-radius:10px}.pattern-limitations{padding-left:18px;margin:8px 0;color:var(--muted);font-size:11px;line-height:1.7}.status-higher{color:#ffbd59}.status-lower{color:#79bcff}.status-normal{color:#7de0c6}.status-insufficient{color:#ffbd59}
 
+    .sequence-panel{margin-top:14px}.sequence-controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.sequence-controls select,.sequence-controls button{font-size:12px;padding:8px 10px}.sequence-status{font-size:11px;color:var(--muted);margin:12px 0}.sequence-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:14px 0}.sequence-stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.sequence-stat b{display:block;font-size:21px;margin-top:6px;overflow-wrap:anywhere}.sequence-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.sequence-subpanel{background:#0e192a;border:1px solid var(--line);border-radius:10px;padding:12px;min-width:0}.sequence-subpanel h3{font-size:12px;margin:0 0 10px;color:#dce8f7}.sequence-card{padding:11px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.7}.sequence-card:last-child{border-bottom:0}.sequence-card strong{font-size:12px}.sequence-limitations{padding-left:18px;margin:8px 0;color:var(--muted);font-size:11px;line-height:1.7}
     .v14-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
     .v14-tools select,.v14-tools button{font-size:12px;padding:8px 10px}
     .timeline-panel{margin-top:14px}
@@ -57,7 +58,7 @@
     .v14-summary{font-size:12px;color:var(--muted);margin:8px 0}
     .intel-row{display:flex;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}.intel-row strong{color:var(--text)}.ncr-event{padding:9px 0;border-bottom:1px solid var(--line);font-size:11px;line-height:1.55}.ncr-event strong{color:var(--text)}
 
-    @media(max-width:700px){.pattern-grid{grid-template-columns:1fr}.pattern-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.regional-row{grid-template-columns:100px minmax(50px,1fr) auto}}
+    @media(max-width:700px){.sequence-grid{grid-template-columns:1fr}.sequence-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pattern-grid{grid-template-columns:1fr}.pattern-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.regional-row{grid-template-columns:100px minmax(50px,1fr) auto}}
 
     @media(max-width:700px){.history-grid{grid-template-columns:1fr}.history-stats{grid-template-columns:1fr}.history-head{align-items:flex-start}}
 
@@ -184,6 +185,28 @@
     <div class="hint" id="historyFootnote" style="margin-top:12px">The historical query defaults to M2.5+ to keep requests manageable. Download Historical CSV exports individual USGS catalog records for the selected period and magnitude. USGS responses are limited to 20,000 events per request.</div>
   </section>
 
+
+  <section class="panel sequence-panel">
+    <div class="history-head">
+      <div><h2 style="margin:0 0 5px">V1.7.5 Historical Earthquake Sequence Identification</h2><div class="hint">Groups of nearby recorded earthquakes within selected distance and time windows</div></div>
+      <div class="sequence-controls">
+        <select id="sequenceYears" aria-label="Sequence analysis period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10">Past 10 years</option><option value="20">Past 20 years</option><option value="30" selected>Past 30 years</option></select>
+        <select id="sequenceMinMag" aria-label="Sequence minimum magnitude"><option value="2">M 2.0+</option><option value="2.5">M 2.5+</option><option value="3">M 3.0+</option><option value="4" selected>M 4.0+</option><option value="5">M 5.0+</option></select>
+        <select id="sequenceRadius" aria-label="Sequence distance"><option value="25">Within 25 km</option><option value="50" selected>Within 50 km</option><option value="100">Within 100 km</option></select>
+        <select id="sequenceWindow" aria-label="Sequence time window"><option value="1">Within 1 day</option><option value="3">Within 3 days</option><option value="7" selected>Within 7 days</option><option value="14">Within 14 days</option></select>
+        <select id="sequenceMinEvents" aria-label="Minimum events per sequence"><option value="3" selected>At least 3 events</option><option value="5">At least 5 events</option><option value="10">At least 10 events</option></select>
+        <button id="loadSequences" type="button">Identify sequences</button>
+      </div>
+    </div>
+    <div id="sequenceStatus" class="sequence-status">Choose the historical period and screening rules, then select Identify sequences.</div>
+    <div id="sequenceWarning" class="notice" style="display:none;margin-bottom:12px"></div>
+    <div id="sequenceStats" class="sequence-stats"></div>
+    <div class="sequence-grid">
+      <div class="sequence-subpanel"><h3>Largest detected sequences</h3><div id="sequenceList" class="places-list">No historical sequence analysis has been run.</div></div>
+      <div class="sequence-subpanel"><h3>Method and limitations</h3><ul id="sequenceLimitations" class="sequence-limitations"><li>Results are statistical screening groups, not confirmed aftershock sequences or forecasts.</li></ul></div>
+    </div>
+    <div class="hint" style="margin-top:12px">Source: USGS FDSN Event Web Service. Sequence groups depend on the selected distance, time window, minimum event count, magnitude threshold and catalog coverage.</div>
+  </section>
 
   <section class="panel pattern-panel">
     <div class="history-head">
@@ -616,6 +639,42 @@
   function escapeHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
   }
+
+  async function loadHistoricalSequences() {
+    const btn = $("loadSequences");
+    btn.disabled = true; btn.textContent = "Identifying…";
+    $("sequenceStatus").textContent = "Requesting historical USGS earthquake records and grouping nearby events. A 30-year analysis may take some time.";
+    $("sequenceWarning").style.display = "none"; $("sequenceStats").innerHTML = "";
+    $("sequenceList").innerHTML = '<div class="loading">Analyzing catalog records…</div>';
+    try {
+      const params = new URLSearchParams({
+        years: $("sequenceYears").value, minmag: $("sequenceMinMag").value,
+        radiusKm: $("sequenceRadius").value, windowDays: $("sequenceWindow").value,
+        minEvents: $("sequenceMinEvents").value
+      });
+      const response = await fetch(`/api/history/sequences?${params}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Historical sequence request failed");
+      $("sequenceStatus").textContent = `Analyzed ${Number(data.returnedEvents).toLocaleString()} catalog events (${Number(data.validEvents).toLocaleString()} with valid time and coordinates) over ${data.periodYears} years at M${Number(data.minimumMagnitude).toFixed(1)}+. Rules: ${data.radiusKm} km, ${data.windowDays} days, minimum ${data.minimumEventsPerSequence} events. Updated ${new Date(data.generatedAt).toLocaleString()}${data.cached ? " · Cached result" : " · Fresh result"}.`;
+      $("sequenceStats").innerHTML = [
+        ["Sequences identified", Number(data.sequenceCount).toLocaleString()],
+        ["Events in detected sequences", Number(data.clusteredEventCount).toLocaleString()],
+        ["Valid events not grouped", Number(data.unclusteredValidEvents).toLocaleString()],
+        ["Largest sequence", data.sequences?.length ? `${Number(data.sequences[0].eventCount).toLocaleString()} events` : "—"]
+      ].map(([label,value]) => `<div class="sequence-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
+      if (data.mayBeCapped) {
+        $("sequenceWarning").textContent = "The USGS response reached its 20,000-event limit. The historical sequence results may be incomplete. Increase the magnitude threshold or shorten the period.";
+        $("sequenceWarning").style.display = "block";
+      }
+      const sequences = Array.isArray(data.sequences) ? data.sequences : [];
+      $("sequenceList").innerHTML = sequences.length ? `<div class="hint">Showing the largest ${sequences.length.toLocaleString()} of ${Number(data.sequenceCount).toLocaleString()} detected groups.</div>` + sequences.map(c => `<div class="sequence-card"><strong>Sequence ${Number(c.sequenceNumber)} · ${Number(c.eventCount).toLocaleString()} events</strong><br>Strongest: ${c.strongestMagnitude == null ? "—" : `M${Number(c.strongestMagnitude).toFixed(1)}`} · ${escapeHtml(c.strongestEventPlace || "Location unavailable")}<br>Period: ${c.startTime ? dateFmt(c.startTime) : "—"} to ${c.endTime ? dateFmt(c.endTime) : "—"}<br>Approximate center: ${Number(c.center?.latitude).toFixed(3)}, ${Number(c.center?.longitude).toFixed(3)}<br><span class="hint">Connected groups can span longer than the selected time window.</span></div>`).join("") : '<div class="empty">No groups met the selected screening rules.</div>';
+      $("sequenceLimitations").innerHTML = (data.limitations || []).map(item => `<li>${escapeHtml(item)}</li>`).join("");
+    } catch (error) {
+      $("sequenceStatus").textContent = `${error.message} Please try again shortly.`;
+      $("sequenceList").innerHTML = '<div class="empty">Sequence analysis could not be completed.</div>';
+    } finally { btn.disabled = false; btn.textContent = "Identify sequences"; }
+  }
+  $("loadSequences").addEventListener("click", loadHistoricalSequences);
 
   async function loadPatterns() {
     const btn = $("loadPatterns");
