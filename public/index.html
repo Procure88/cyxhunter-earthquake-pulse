@@ -295,10 +295,11 @@
     }
     const button = $("toggleHeatmap");
     if (button) {
-      button.textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
-      button.disabled = liveHeatPoints.length === 0;
+      syncLiveHeatmapButton();
       button.title = liveHeatPoints.length
-        ? `${liveHeatPoints.length.toLocaleString()} live earthquake locations available`
+        ? (map.hasLayer(liveHeatLayer)
+            ? `Hide density view for ${liveHeatPoints.length.toLocaleString()} live events`
+            : `Show density view for ${liveHeatPoints.length.toLocaleString()} live events`)
         : "No live earthquake coordinates are available for the selected filters.";
     }
   }
@@ -522,22 +523,39 @@
     }
   }
 
+  function syncLiveHeatmapButton() {
+    const button = $("toggleHeatmap");
+    const active = !!(liveHeatLayer && map.hasLayer(liveHeatLayer));
+    heatmapVisible = active;
+    button.textContent = active ? "Hide heatmap" : "Show heatmap";
+    button.setAttribute("aria-pressed", String(active));
+    button.title = active
+      ? `Hide density view for ${liveHeatPoints.length.toLocaleString()} live events`
+      : `Show density view for ${liveHeatPoints.length.toLocaleString()} live events`;
+    button.disabled = !liveHeatPoints.length || !liveHeatLayer;
+  }
+
   function toggleHeatmap() {
     if (!liveHeatPoints.length || !liveHeatLayer) {
       $("updated").textContent = "No heatmap data available. Refresh the earthquake catalog first.";
+      syncLiveHeatmapButton();
       return;
     }
-    heatmapVisible = !heatmapVisible;
-    if (heatmapVisible) {
-      liveHeatLayer.addTo(map);
-      markers.bringToFront();
-    } else {
+
+    // Determine state from the actual Leaflet map layer, not a separate flag.
+    if (map.hasLayer(liveHeatLayer)) {
       map.removeLayer(liveHeatLayer);
+    } else {
+      liveHeatLayer.addTo(map);
+
+      // Bring individual marker paths above the heat layer.
+      // LayerGroup itself has no bringToFront() method.
+      markers.eachLayer(layer => {
+        if (typeof layer.bringToFront === "function") layer.bringToFront();
+      });
     }
-    $("toggleHeatmap").textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
-    $("toggleHeatmap").title = heatmapVisible
-      ? `Hide density view for ${liveHeatPoints.length.toLocaleString()} live events`
-      : `Show density view for ${liveHeatPoints.length.toLocaleString()} live events`;
+
+    syncLiveHeatmapButton();
   }
 
   function startTimelinePlayback() {
