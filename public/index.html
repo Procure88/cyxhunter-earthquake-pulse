@@ -229,7 +229,10 @@
   }).addTo(map);
   const markers = L.layerGroup().addTo(map);
   const timelineMarkers = L.layerGroup().addTo(map);
+  // Independent layers: live dashboard heatmap and timeline heat layer.
   let heatLayer = null;
+  let liveHeatLayer = null;
+  let liveHeatPoints = [];
   let timelineData = null;
   let timelinePlayback = null;
   let heatmapVisible = false;
@@ -277,6 +280,29 @@
   function markerRadius(m) {
     return Math.max(5, Math.min(17, 4 + (Number(m) || 0) * 1.7));
   }
+  function updateLiveHeatmap(points) {
+    liveHeatPoints = Array.isArray(points) ? points : [];
+    if (liveHeatLayer) {
+      map.removeLayer(liveHeatLayer);
+      liveHeatLayer = null;
+    }
+    if (liveHeatPoints.length && typeof L.heatLayer === "function") {
+      liveHeatLayer = L.heatLayer(liveHeatPoints, {
+        radius: 30, blur: 22, maxZoom: 10, max: 1, minOpacity: 0.35,
+        gradient: {0.15:"#2b83ba",0.35:"#abdda4",0.55:"#ffffbf",0.75:"#fdae61",1:"#d7191c"}
+      });
+      if (heatmapVisible) liveHeatLayer.addTo(map);
+    }
+    const button = $("toggleHeatmap");
+    if (button) {
+      button.textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
+      button.disabled = liveHeatPoints.length === 0;
+      button.title = liveHeatPoints.length
+        ? `${liveHeatPoints.length.toLocaleString()} live earthquake locations available`
+        : "No live earthquake coordinates are available for the selected filters.";
+    }
+  }
+
   function resetMapView() {
     if ($("region").value === "world") {
       map.setView([15, 0], 2);
@@ -305,6 +331,7 @@
       markers.clearLayers();
 
       const eventBounds = [];
+      const liveHeatPoints = [];
       events.forEach(f => {
         const coordinates = f.geometry && f.geometry.coordinates;
         const p = f.properties || {};
@@ -313,6 +340,7 @@
         const [lon, lat, depth] = coordinates;
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
         const mag = Number(p.mag) || 0;
+        liveHeatPoints.push([lat, lon, Math.max(0.25, Math.min(1, mag / 6))]);
         const marker = L.circleMarker([lat, lon], {
           radius: markerRadius(mag),
           color: colorFor(mag),
@@ -332,6 +360,7 @@
         eventBounds.push([lat, lon]);
       });
 
+      updateLiveHeatmap(liveHeatPoints);
       $("total").textContent = events.length.toLocaleString();
       const magnitudes = events.map(f => Number(f.properties?.mag)).filter(Number.isFinite);
       $("largest").textContent = magnitudes.length ? Math.max(...magnitudes).toFixed(1) : "—";
@@ -435,7 +464,7 @@
         minOpacity: 0.25,
         gradient: {0.2:"#2b83ba",0.4:"#abdda4",0.6:"#ffffbf",0.8:"#fdae61",1:"#d7191c"}
       });
-      if (heatmapVisible) heatLayer.addTo(map);
+      // Timeline layer is independent of the live dashboard heatmap.
     }
 
     const date = new Date(`${item.month}-01T00:00:00Z`);
@@ -494,15 +523,21 @@
   }
 
   function toggleHeatmap() {
+    if (!liveHeatPoints.length || !liveHeatLayer) {
+      $("updated").textContent = "No heatmap data available. Refresh the earthquake catalog first.";
+      return;
+    }
     heatmapVisible = !heatmapVisible;
-    if (heatLayer) {
-      if (heatmapVisible) heatLayer.addTo(map);
-      else map.removeLayer(heatLayer);
-    } else if (heatmapVisible) {
-      $("timelineStatus").textContent = "Load the timeline first to display the earthquake heatmap.";
-      heatmapVisible = false;
+    if (heatmapVisible) {
+      liveHeatLayer.addTo(map);
+      markers.bringToFront();
+    } else {
+      map.removeLayer(liveHeatLayer);
     }
     $("toggleHeatmap").textContent = heatmapVisible ? "Hide heatmap" : "Show heatmap";
+    $("toggleHeatmap").title = heatmapVisible
+      ? `Hide density view for ${liveHeatPoints.length.toLocaleString()} live events`
+      : `Show density view for ${liveHeatPoints.length.toLocaleString()} live events`;
   }
 
   function startTimelinePlayback() {
