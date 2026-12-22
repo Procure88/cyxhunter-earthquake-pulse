@@ -171,7 +171,7 @@
   <section class="panel history-panel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">Historical seismic activity analysis</h2><div class="hint">USGS Philippine catalog records • Descriptive statistics, not a prediction</div></div>
       <div class="history-controls"><select id="historyYears" aria-label="Historical period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10" selected>Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select>
-      <select id="historyMinMag" aria-label="Historical minimum magnitude"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadHistory">Analyze history</button></div></div>
+      <select id="historyMinMag" aria-label="Historical minimum magnitude"><option value="1">M 1.0+</option><option value="2">M 2.0+</option><option value="2.5" selected>M 2.5+</option><option value="3">M 3.0+</option><option value="4">M 4.0+</option></select><button id="loadHistory">Analyze history</button><button id="exportHistoryCsv" type="button">Download Historical CSV</button></div></div>
     <div id="historyStatus" class="hint" style="margin:12px 0">Historical analysis has not been loaded yet. Choose a period and select Analyze history.</div>
     <div id="historyWarning" class="notice" style="display:none;margin-bottom:12px"></div>
     <div class="history-stats" id="historyStats"></div>
@@ -181,7 +181,7 @@
       <div class="history-chart"><h3>Depth distribution</h3><canvas id="depthChart" height="190"></canvas></div>
       <div class="history-chart"><h3>Most frequent catalog place labels</h3><div id="placesList" class="places-list">Run historical analysis to see results.</div></div>
     </div>
-    <div class="hint" id="historyFootnote" style="margin-top:12px">The historical query defaults to M2.5+ to keep requests manageable. USGS responses are limited to 20,000 events per request.</div>
+    <div class="hint" id="historyFootnote" style="margin-top:12px">The historical query defaults to M2.5+ to keep requests manageable. Download Historical CSV exports individual USGS catalog records for the selected period and magnitude. USGS responses are limited to 20,000 events per request.</div>
   </section>
 
 
@@ -687,6 +687,17 @@
   $("loadPatterns").addEventListener("click", loadPatterns);
 
   $("loadHistory").addEventListener("click",loadHistory);
+  $("exportHistoryCsv").addEventListener("click",()=>{
+    const years=Number($("historyYears").value);
+    const minmag=Number($("historyMinMag").value);
+    const params=new URLSearchParams({years:String(years),minmag:String(minmag)});
+    const button=$("exportHistoryCsv");
+    button.disabled=true;
+    button.textContent="Preparing CSV…";
+    // Navigate to the server-generated attachment; the browser handles the download.
+    window.location.href=`/api/history/export.csv?${params.toString()}`;
+    window.setTimeout(()=>{button.disabled=false;button.textContent="Download Historical CSV";},2500);
+  });
   window.addEventListener("resize",()=>{if($("historyStats").children.length){loadHistory();}});
 
   $("refresh").addEventListener("click", load);
