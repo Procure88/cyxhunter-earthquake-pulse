@@ -1093,7 +1093,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.7",
+    version: "1.7.8",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1220,6 +1220,29 @@ app.get("/api/history", async (req, res) => {
       result.data.features
     );
 
+    // Compact map payload: retain up to 5,000 epicenters, prioritizing larger events.
+    const mapEvents = result.data.features
+      .map(feature => {
+        const properties = feature.properties || {};
+        const coordinates = getCoordinates(feature);
+        if (!coordinates ||
+            !Number.isFinite(Number(coordinates.lat)) ||
+            !Number.isFinite(Number(coordinates.lon))) return null;
+        return {
+          id: feature.id || "",
+          magnitude: getMagnitude(feature),
+          latitude: Number(coordinates.lat),
+          longitude: Number(coordinates.lon),
+          depthKm: Number.isFinite(Number(coordinates.depth)) ? Number(coordinates.depth) : null,
+          place: properties.place || "Unknown location",
+          time: properties.time || null,
+          url: properties.url || null
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (Number(b.magnitude) || 0) - (Number(a.magnitude) || 0))
+      .slice(0, 5000);
+
     const payload = {
       source: result.source,
       generatedAt: new Date().toISOString(),
@@ -1228,6 +1251,8 @@ app.get("/api/history", async (req, res) => {
       responseLimit: result.responseLimit,
       mayBeCapped: result.mayBeCapped,
       returnedEvents: result.data.features.length,
+      mapEvents,
+      mapEventsReturned: mapEvents.length,
       analysis
     };
 
