@@ -53,6 +53,13 @@
     .v14-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
     .v14-tools select,.v14-tools button{font-size:12px;padding:8px 10px}
     .timeline-panel{margin-top:14px}
+    .timeline-content{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:14px;align-items:start;margin-top:12px}
+    .timeline-left{min-width:0}
+    .timeline-map-panel{min-width:0;border:1px solid var(--line);background:#0e192a;border-radius:10px;padding:12px}
+    .timeline-map-panel h3{font-size:12px;margin:0 0 8px;color:#dce8f7}
+    #timelineMap{height:430px;width:100%;border-radius:9px;overflow:hidden;background:#17243a}
+    .timeline-map-note{font-size:10px;color:var(--muted);line-height:1.6;margin-top:8px}
+    @media(max-width:850px){.timeline-content{grid-template-columns:1fr}#timelineMap{height:360px}}
     .timeline-slider{width:100%;accent-color:#37b6a4}
     .timeline-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:11px;margin-top:6px}
     .timeline-note{font-size:11px;color:var(--muted);line-height:1.6;margin-top:10px}
@@ -141,16 +148,27 @@
     </div>
     <div id="timelineStatus" class="v14-summary">Choose a period and select Load timeline.</div>
     <div id="timelineWarning" class="notice" style="display:none;margin:8px 0"></div>
-    <div class="v14-tools">
-      <button id="timelinePlay" type="button" disabled>Play</button>
-      <button id="timelinePrev" type="button" disabled>Previous month</button>
-      <button id="timelineNext" type="button" disabled>Next month</button>
-      <span class="hint" id="timelineMonthLabel">No month selected</span>
+    <div class="timeline-content">
+      <div class="timeline-left">
+        <div class="v14-tools">
+          <button id="timelinePlay" type="button" disabled>Play</button>
+          <button id="timelinePrev" type="button" disabled>Previous month</button>
+          <button id="timelineNext" type="button" disabled>Next month</button>
+          <button id="timelineExportCsv" type="button" disabled>Download CSV</button>
+          <span class="hint" id="timelineMonthLabel">No month selected</span>
+        </div>
+        <input id="timelineSlider" class="timeline-slider" type="range" min="0" max="0" value="0" disabled aria-label="Timeline month">
+        <div class="timeline-meta"><span id="timelineStartLabel">Start</span><span id="timelineCount">0 events in selected month</span><span id="timelineEndLabel">End</span></div>
+        <div class="heat-legend"><span>Map marker intensity</span><span class="heat-gradient"></span><span>Lower to higher magnitude</span></div>
+        <div class="timeline-note">Playback and the slider update the map to show recorded earthquake epicenters for the selected month. Download CSV exports all events returned for the selected timeline period and magnitude threshold. Results depend on catalog coverage; they are not forecasts, hazard maps, or official warnings.</div>
+      </div>
+      <aside class="timeline-map-panel">
+        <h3>Interactive earthquake timeline map</h3>
+        <div class="history-map-count" id="timelineMapCount">Load the timeline to plot monthly epicenters.</div>
+        <div id="timelineMap" aria-label="Interactive earthquake timeline map"></div>
+        <div class="timeline-map-note">Select a marker to inspect magnitude, location, date, depth, and the USGS event page. The map changes as you move through months or use playback.</div>
+      </aside>
     </div>
-    <input id="timelineSlider" class="timeline-slider" type="range" min="0" max="0" value="0" disabled aria-label="Timeline month">
-    <div class="timeline-meta"><span id="timelineStartLabel">Start</span><span id="timelineCount">0 events in selected month</span><span id="timelineEndLabel">End</span></div>
-    <div class="heat-legend"><span>Heatmap intensity</span><span class="heat-gradient"></span><span>Lower to higher concentration</span></div>
-    <div class="timeline-note">Playback displays catalog events for the selected month. The heatmap shows the geographic concentration of those recorded epicenters. Results depend on catalog coverage and the selected magnitude threshold; they are not forecasts, hazard maps, or official warnings.</div>
   </section>
 
   <section class="panel history-panel" style="margin-top:14px">
@@ -228,7 +246,12 @@
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
   const markers = L.layerGroup().addTo(map);
-  const timelineMarkers = L.layerGroup().addTo(map);
+  const timelineMap = L.map("timelineMap", { zoomControl:true, minZoom:2, maxZoom:12 }).setView([12.5,122.5],5);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom:18,
+    attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(timelineMap);
+  const timelineMarkers = L.featureGroup().addTo(timelineMap);
   // Independent layers: live dashboard heatmap and timeline heat layer.
   let heatLayer = null;
   let liveHeatLayer = null;
@@ -433,8 +456,8 @@
     if (!item) return;
     const monthFeatures = getTimelineMonthFeatures(item.month);
     timelineMarkers.clearLayers();
-
     const heatPoints = [];
+
     monthFeatures.forEach(feature => {
       const coords = feature.geometry?.coordinates || [];
       const lon = Number(coords[0]), lat = Number(coords[1]);
@@ -442,31 +465,35 @@
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
       const mag = Number(props.mag) || 0;
       heatPoints.push([lat, lon, Math.max(0.25, Math.min(1, mag / 6))]);
-
       const marker = L.circleMarker([lat, lon], {
-        radius: markerRadius(mag),
-        color: colorFor(mag),
-        fillColor: colorFor(mag),
-        fillOpacity: 0.85,
-        weight: 1.2
+        radius: markerRadius(mag), color: colorFor(mag),
+        fillColor: colorFor(mag), fillOpacity: 0.85, weight: 1.2
       });
       const safePlace = escapeHtml(props.place || "Location unavailable");
-      marker.bindPopup(`<strong>Magnitude ${fmt(mag)}</strong><br>${safePlace}<br>${props.time ? dateFmt(props.time) : "Time unavailable"}`);
+      const depth = Number.isFinite(Number(coords[2])) ? `${Number(coords[2]).toFixed(1)} km` : "Unknown";
+      const eventUrl = props.url && /^https:\/\//i.test(props.url)
+        ? `<br><a href="${escapeHtml(props.url)}" target="_blank" rel="noopener">Open USGS event</a>` : "";
+      marker.bindPopup(`<strong>Magnitude ${fmt(mag)}</strong><br>${safePlace}<br>${props.time ? dateFmt(props.time) : "Time unavailable"}<br>Depth: ${depth}${eventUrl}`);
       marker.addTo(timelineMarkers);
     });
 
-    if (heatLayer) map.removeLayer(heatLayer);
+    if (heatLayer) timelineMap.removeLayer(heatLayer);
     if (heatPoints.length && typeof L.heatLayer === "function") {
       heatLayer = L.heatLayer(heatPoints, {
-        radius: 24,
-        blur: 18,
-        maxZoom: 10,
-        max: 1,
-        minOpacity: 0.25,
+        radius: 24, blur: 18, maxZoom: 10, max: 1, minOpacity: 0.25,
         gradient: {0.2:"#2b83ba",0.4:"#abdda4",0.6:"#ffffbf",0.8:"#fdae61",1:"#d7191c"}
+      }).addTo(timelineMap);
+      timelineMarkers.eachLayer(layer => {
+        if (typeof layer.bringToFront === "function") layer.bringToFront();
       });
-      // Timeline layer is independent of the live dashboard heatmap.
     }
+
+    const layers = timelineMarkers.getLayers();
+    if (layers.length) {
+      const bounds = timelineMarkers.getBounds();
+      if (bounds.isValid()) timelineMap.fitBounds(bounds.pad(0.18), {maxZoom:8});
+    } else timelineMap.setView([12.5,122.5],5);
+    $("timelineMapCount").textContent = `${layers.length.toLocaleString()} plotted events for ${item.label || item.month}`;
 
     const date = new Date(`${item.month}-01T00:00:00Z`);
     $("timelineMonthLabel").textContent = date.toLocaleDateString(undefined, {year:"numeric",month:"long",timeZone:"UTC"});
@@ -474,6 +501,43 @@
     $("timelineSlider").value = String(index);
     $("timelinePrev").disabled = index <= 0;
     $("timelineNext").disabled = index >= timelineData.monthlyCounts.length - 1;
+    requestAnimationFrame(() => timelineMap.invalidateSize());
+  }
+
+  function downloadTimelineCsv() {
+    if (!timelineData || !Array.isArray(timelineData.features) || !timelineData.features.length) {
+      $("timelineStatus").textContent = "Load timeline data before downloading CSV.";
+      return;
+    }
+    const headers = ["USGS Event ID","Date and Time UTC","Magnitude","Magnitude Type","Place","Latitude","Longitude","Depth km","Event Type","USGS Event URL"];
+    const quote = value => {
+      let text = value === null || value === undefined ? "" : String(value);
+      if (/^[=+@]/.test(text)) text = "'" + text;
+      return '"' + text.replace(/"/g, '""') + '"';
+    };
+    const rows = [headers.map(quote).join(",")];
+    for (const feature of timelineData.features) {
+      const p = feature.properties || {};
+      const c = feature.geometry?.coordinates || [];
+      const time = Number(p.time);
+      rows.push([
+        feature.id || "", Number.isFinite(time) ? new Date(time).toISOString() : "",
+        p.mag ?? "", p.magType || "", p.place || "", c[1] ?? "", c[0] ?? "",
+        c[2] ?? "", p.type || "", p.url || ""
+      ].map(quote).join(","));
+    }
+    const blob = new Blob(["\uFEFF", rows.join("\r\n")], {type:"text/csv;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const years = timelineData.periodYears || $("timelineYears").value;
+    const minmag = Number(timelineData.minimumMagnitude ?? $("timelineMinMag").value).toFixed(1);
+    link.href = url;
+    link.download = `cyxhunter-earthquake-timeline-${years}years-M${minmag}-plus.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    $("timelineStatus").textContent = `CSV prepared: ${timelineData.features.length.toLocaleString()} timeline events exported from the loaded USGS result.`;
   }
 
   async function loadTimeline() {
@@ -504,6 +568,7 @@
       $("timelineSlider").value = String(Math.max(0, months.length - 1));
       $("timelineSlider").disabled = !months.length;
       $("timelinePlay").disabled = months.length < 2;
+      $("timelineExportCsv").disabled = !data.features.length;
       $("timelinePrev").disabled = true;
       $("timelineNext").disabled = months.length < 2;
       $("timelineStartLabel").textContent = months.length ? months[0].month : "No data";
@@ -511,7 +576,9 @@
       if (months.length) renderTimelineMonth();
       else {
         timelineMarkers.clearLayers();
-        if (heatLayer) map.removeLayer(heatLayer);
+        if (heatLayer) timelineMap.removeLayer(heatLayer);
+        $("timelineMapCount").textContent = "No events found for the selected filters.";
+        $("timelineExportCsv").disabled = true;
         $("timelineMonthLabel").textContent = "No events found";
         $("timelineCount").textContent = "0 events";
       }
@@ -581,6 +648,7 @@
   }
 
   $("loadTimeline").addEventListener("click", loadTimeline);
+  $("timelineExportCsv").addEventListener("click", downloadTimelineCsv);
   $("toggleHeatmap").addEventListener("click", toggleHeatmap);
   $("timelineSlider").addEventListener("input", () => {
     stopTimelinePlayback();
