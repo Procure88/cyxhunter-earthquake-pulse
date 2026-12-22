@@ -193,14 +193,13 @@ function buildGeographicIntelligence(features, boundaries) {
     classificationNote: "Epicenters are assigned only when their coordinates fall inside a mapped administrative polygon. Events outside mapped polygons are not automatically classified as offshore; this category can include offshore events, boundary gaps, and locations outside the supplied polygons. Events with missing or invalid coordinates are counted separately. Counts are catalog event counts, not earthquake-risk rankings."
   };
 }
-function buildSpatialClusters(features, radiusKm = 50, windowDays = 7) {
+function buildSpatialClusters(features, radiusKm = 50, windowDays = 7, minPoints = 3, maxClusters = 50) {
   const valid = features.map(f => {
     const c = getCoordinates(f), p=f.properties||{};
     const time = Number(p.time);
     return c && Number.isFinite(time) ? { feature:f, ...c, time, mag:getMagnitude(f) } : null;
   }).filter(Boolean).sort((a,b)=>a.time-b.time);
 
-  const minPoints = 3;
   const visited = new Set();
   const assigned = new Set();
   const clusters = [];
@@ -260,7 +259,7 @@ function buildSpatialClusters(features, radiusKm = 50, windowDays = 7) {
       method:`DBSCAN-style density expansion: neighboring epicenters within ${radiusKm} km and ${windowDays} days; minimum ${minPoints} events. Connected chains can span longer than ${windowDays} overall. Descriptive screening only.`
     });
   }
-  return clusters.sort((a,b)=>b.eventCount-a.eventCount).slice(0,50);
+  return clusters.sort((a,b)=>b.eventCount-a.eventCount).slice(0,maxClusters);
 }
 
 
@@ -334,6 +333,21 @@ function validYears(value) {
 function validWindowDays(value) {
   const n = Number(value);
   return Number.isInteger(n) && n >= 7 && n <= 90 ? n : 30;
+}
+
+function validClusterRadius(value) {
+  const n = Number(value);
+  return [25, 50, 100].includes(n) ? n : 50;
+}
+
+function validSequenceDays(value) {
+  const n = Number(value);
+  return [1, 3, 7, 14].includes(n) ? n : 7;
+}
+
+function validClusterMinEvents(value) {
+  const n = Number(value);
+  return [3, 5, 10].includes(n) ? n : 3;
 }
 
 function validLimit(value, fallback = 20000) {
@@ -1079,7 +1093,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.4",
+    version: "1.7.5",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1090,7 +1104,8 @@ app.get("/api/health", (_req, res) => {
       "Philippine regional intelligence",
       "NCR earthquake screening",
       "CSV export",
-      "Historical earthquake CSV export"
+      "Historical earthquake CSV export",
+      "Historical earthquake sequence identification"
     ]
   });
 });
@@ -1285,6 +1300,76 @@ app.get("/api/history/export.csv", async (req, res) => {
     console.error("Historical CSV export error:", error.message);
     res.status(502).json({
       error: "Unable to generate historical earthquake CSV export.",
+      details: error.message
+    });
+  }
+});
+
+// ==========================================
+// API: HISTORICAL EARTHQUAKE SEQUENCES
+// ==========================================
+
+app.get("/api/history/sequences", async (req, res) => {
+  try {
+    const years = validYears(req.query.years);
+    const minmag = validMagnitude(req.query.minmag, 4);
+    const radiusKm = validClusterRadius(req.query.radiusKm);
+    const windowDays = validSequenceDays(req.query.windowDays);
+    const minEvents = validClusterMinEvents(req.query.minEvents);
+    const end = new Date();
+    const start = new Date(end);
+    start.setUTCFullYear(start.getUTCFullYear() - years);
+
+    const key = `history-sequences-v175:${years}:${minmag}:${radiusKm}:${windowDays}:${minEvents}`;
+    const cached = getCached(key);
+    if (cached) return res.json({ ...cached, cached: true });
+
+    const result = await fetchCatalog({
+      start, end, minmag, region: "philippines", limit: 20000, timeoutMs: 60000
+    });
+
+    const features = result.data.features;
+    const validEvents = features.filter(feature => {
+      const c = getCoordinates(feature);
+      return c && Number.isFinite(Number(feature.properties?.time));
+    }).length;
+    const clusters = buildSpatialClusters(features, radiusKm, windowDays, minEvents, 10000);
+    const clusteredEventCount = clusters.reduce((sum, cluster) => sum + cluster.eventCount, 0);
+    const displayedSequences = clusters.slice(0, 100).map((cluster, index) => {
+      const { eventIds, ...summary } = cluster;
+      return { sequenceNumber: index + 1, ...summary };
+    });
+    const payload = {
+      source: result.source,
+      generatedAt: new Date().toISOString(),
+      periodYears: years,
+      minimumMagnitude: minmag,
+      returnedEvents: features.length,
+      validEvents,
+      radiusKm,
+      windowDays,
+      minimumEventsPerSequence: minEvents,
+      sequenceCount: clusters.length,
+      sequencesReturned: displayedSequences.length,
+      clusteredEventCount,
+      unclusteredValidEvents: Math.max(0, validEvents - clusteredEventCount),
+      mayBeCapped: result.mayBeCapped,
+      sequences: displayedSequences,
+      method: `DBSCAN-style density expansion. Events are connected when epicenters are within ${radiusKm} km and event times are within ${windowDays} days; a group must contain at least ${minEvents} events. Connected chains can span longer than ${windowDays} overall.`,
+      limitations: [
+        "A detected sequence is a statistical group of nearby recorded events, not a scientifically confirmed aftershock sequence.",
+        "The time and distance rules are screening settings; changing them can change the number and size of groups.",
+        "Connected chains can span longer than the selected time window from the first to last event.",
+        "USGS catalog completeness, magnitude thresholds, location uncertainty and reporting practices affect the results.",
+        "This analysis does not predict future earthquakes and is not an official warning."
+      ]
+    };
+    setCached(key, payload, HISTORY_CACHE_TTL_MS);
+    res.json({ ...payload, cached: false });
+  } catch (error) {
+    console.error("Historical sequence analysis error:", error.message);
+    res.status(502).json({
+      error: "Unable to identify historical earthquake sequences.",
       details: error.message
     });
   }
@@ -1742,6 +1827,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.7.4 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.7.5 running on port ${PORT}`
   );
 });
