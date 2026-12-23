@@ -187,6 +187,16 @@
     <div class="notice" style="margin-top:12px"><strong>Important:</strong> This is catalog ingestion, not an earthquake forecast. The first release uses M5.0+ to keep global historical retrieval manageable. The USGS catalog has varying completeness by region, magnitude, and time. Philippines bounding-box totals are not equivalent to official tectonic source zones.</div>
   </section>
 
+
+  <section class="panel" id="regionalAnalysisPanel" style="margin-top:14px">
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V1.9.0 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates with illustrative Poisson probabilities for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
+    <div id="globalAnalysisStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run this analysis.</div>
+    <div id="globalAnalysisStats" class="history-stats"></div>
+    <div style="overflow-x:auto;margin-top:12px"><table id="globalRegionTable" style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ 30-day probability</th><th>M6+ 30-day probability</th><th>M7+ 30-day probability</th></tr></thead><tbody><tr><td colspan="6" class="hint" style="padding:10px">No regional analysis loaded.</td></tr></tbody></table></div>
+    <div id="globalAnalysisNotes" class="notice" style="margin-top:12px;display:none"></div>
+    <div class="notice" style="margin-top:12px"><strong>Scientific caution:</strong> These are exploratory historical-rate illustrations using provisional rectangular regions. They are not official source-zone forecasts, hazard assessments, earthquake warnings, or predictions of when or where the next earthquake will occur.</div>
+  </section>
+
   <section class="panel history-panel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">Historical seismic activity analysis</h2><div class="hint">USGS Philippine catalog records • Descriptive statistics, not a prediction</div></div>
       <div class="history-controls"><select id="historyYears" aria-label="Historical period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10" selected>Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select>
@@ -830,6 +840,7 @@
 
 
   let globalCatalogPoll = null;
+  let globalRegionalAnalysisData = null;
   async function refreshGlobalCatalogStatus() {
     const response = await fetch("/api/global/catalog/status");
     const data = await response.json();
@@ -893,6 +904,44 @@
   $("startGlobalCatalog").addEventListener("click", startGlobalCatalog);
   $("exportGlobalCatalog").addEventListener("click", () => { window.location.href = "/api/global/catalog/export.csv"; });
   refreshGlobalCatalogStatus().catch(() => {});
+
+
+  function renderGlobalRegionTable() {
+    if (!globalRegionalAnalysisData) return;
+    const a = globalRegionalAnalysisData;
+    const windowDays = $("globalAnalysisWindow").value;
+    const pct = v => `${Number(v.probability).toFixed(2)}% (${Number(v.lower95).toFixed(2)}–${Number(v.upper95).toFixed(2)}%)`;
+    $("globalRegionTable").querySelector("thead").innerHTML = `<tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ ${windowDays}d</th><th>M6+ ${windowDays}d</th><th>M7+ ${windowDays}d</th></tr>`;
+    $("globalRegionTable").querySelector("tbody").innerHTML = a.regions.map(r => `<tr><td style="padding:9px;border-top:1px solid var(--border)">${escapeHtml(r.name)}</td><td style="text-align:center;border-top:1px solid var(--border)">${Number(r.eventsM5Plus).toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--border)">${r.m5.annualRate.toFixed(2)}</td><td style="text-align:center;border-top:1px solid var(--border)">${pct(r.m5.probabilities[windowDays])}</td><td style="text-align:center;border-top:1px solid var(--border)">${pct(r.m6.probabilities[windowDays])}</td><td style="text-align:center;border-top:1px solid var(--border)">${pct(r.m7.probabilities[windowDays])}</td></tr>`).join("");
+  }
+  $("globalAnalysisWindow").addEventListener("change", renderGlobalRegionTable);
+
+  async function runGlobalRegionalAnalysis() {
+    const btn = $("runGlobalAnalysis");
+    const status = $("globalAnalysisStatus");
+    btn.disabled = true; btn.textContent = "Analyzing…";
+    status.textContent = "Calculating provisional regional historical rates and Poisson probability illustrations…";
+    try {
+      const response = await fetch("/api/global/analysis");
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Regional analysis failed.");
+      const a = data.analysis;
+      globalRegionalAnalysisData = a;
+      status.textContent = `Analysis completed ${new Date(a.generatedAt).toLocaleString()}. Catalog span: ${new Date(a.periodStart).toLocaleDateString()} to ${new Date(a.periodEnd).toLocaleDateString()} (${a.exposureYears} years).`;
+      $("globalAnalysisStats").innerHTML = [
+        ["Worldwide M5+ events", Number(a.totalEventsM5Plus).toLocaleString()],
+        ["M5+ annual rate", a.total.m5.annualRate.toLocaleString()],
+        ["M6+ annual rate", a.total.m6.annualRate.toLocaleString()],
+        ["M7+ annual rate", a.total.m7.annualRate.toLocaleString()]
+      ].map(([label,value]) => `<div class="history-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
+      renderGlobalRegionTable();
+      $("globalAnalysisNotes").style.display = "block";
+      $("globalAnalysisNotes").innerHTML = `<strong>Method and limitations</strong><ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul><p><strong>Region method:</strong> ${escapeHtml(a.regionMethod)}</p><p>Probability columns show the approximate 95% historical-rate interval in parentheses. These are not full predictive uncertainty intervals.</p>`;
+    } catch (error) {
+      status.textContent = `${error.message} Confirm the worldwide catalog is completed in this Render session.`;
+    } finally { btn.disabled = false; btn.textContent = "Run regional analysis"; }
+  }
+  $("runGlobalAnalysis").addEventListener("click", runGlobalRegionalAnalysis);
 
   $("loadHistory").addEventListener("click",loadHistory);
   window.addEventListener("resize",()=>setTimeout(()=>historyMap.invalidateSize(),100));
