@@ -176,6 +176,17 @@
     </div>
   </section>
 
+
+  <section class="panel" id="globalCatalogPanel" style="margin-top:14px">
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V1.8.0 Worldwide Historical Catalog</h2><div class="hint">Build a 30-year worldwide USGS catalog of M5.0+ earthquakes for the next analysis phase.</div></div><button id="startGlobalCatalog" type="button">Download worldwide M5+ catalog</button></div>
+    <div id="globalCatalogStatus" class="v14-summary" style="margin-top:12px">Not started. Select Download to retrieve the worldwide catalog from USGS. The process runs in the background and may take several minutes.</div>
+    <div id="globalCatalogProgress" class="notice" style="display:none;margin:8px 0"></div>
+    <div id="globalCatalogStats" class="history-stats"></div>
+    <div id="globalCatalogDetails" class="hint" style="line-height:1.7"></div>
+    <div style="margin-top:12px"><button id="exportGlobalCatalog" type="button" disabled>Download worldwide CSV</button></div>
+    <div class="notice" style="margin-top:12px"><strong>Important:</strong> This is catalog ingestion, not an earthquake forecast. The first release uses M5.0+ to keep global historical retrieval manageable. The USGS catalog has varying completeness by region, magnitude, and time. Philippines bounding-box totals are not equivalent to official tectonic source zones.</div>
+  </section>
+
   <section class="panel history-panel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">Historical seismic activity analysis</h2><div class="hint">USGS Philippine catalog records • Descriptive statistics, not a prediction</div></div>
       <div class="history-controls"><select id="historyYears" aria-label="Historical period"><option value="1">Past 1 year</option><option value="5">Past 5 years</option><option value="10" selected>Past 10 years</option><option value="20">Past 20 years</option><option value="30">Past 30 years</option></select>
@@ -816,6 +827,72 @@
     }
   }
   $("loadPatterns").addEventListener("click", loadPatterns);
+
+
+  let globalCatalogPoll = null;
+  async function refreshGlobalCatalogStatus() {
+    const response = await fetch("/api/global/catalog/status");
+    const data = await response.json();
+    const status = $("globalCatalogStatus");
+    const progress = $("globalCatalogProgress");
+    const exportBtn = $("exportGlobalCatalog");
+    if (data.status === "not_started") {
+      status.textContent = data.message;
+      progress.style.display = "none";
+      return data;
+    }
+    if (data.status === "running") {
+      const p = data.progress || {};
+      status.textContent = `Downloading worldwide M5.0+ catalog from USGS. ${p.completedPartitions || 0} of ${p.totalPartitions || 31} annual partitions completed; ${Number(p.uniqueEvents || 0).toLocaleString()} unique events collected.`;
+      progress.style.display = "block";
+      progress.textContent = `Progress: ${p.percent || 0}% · Current partition: ${p.partition || "Preparing"} · Events in partition: ${Number(p.partitionEvents || 0).toLocaleString()}. Keep this page open to monitor progress.`;
+      return data;
+    }
+    if (data.status === "error") {
+      status.textContent = `Catalog download failed: ${data.error || "Unknown error"}. You can retry the download.`;
+      progress.style.display = "none";
+      exportBtn.disabled = true;
+      return data;
+    }
+    const s = data.summary || {};
+    status.textContent = `Worldwide catalog completed on ${new Date(data.completedAt).toLocaleString()}. Source: USGS FDSN Event Web Service.`;
+    progress.style.display = "none";
+    $("globalCatalogStats").innerHTML = [
+      ["Worldwide M5.0+ events", Number(s.magnitude5Plus || 0).toLocaleString()],
+      ["Worldwide M6.0+ events", Number(s.magnitude6Plus || 0).toLocaleString()],
+      ["Worldwide M7.0+ events", Number(s.magnitude7Plus || 0).toLocaleString()],
+      ["Philippines box M5.0+", Number(s.philippinesM5Plus || 0).toLocaleString()]
+    ].map(([label,value]) => `<div class="history-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
+    $("globalCatalogDetails").textContent = `Period: ${s.periodStart ? new Date(s.periodStart).toLocaleDateString() : "—"} to ${s.periodEnd ? new Date(s.periodEnd).toLocaleDateString() : "—"} (${s.periodYears || "—"} years). Total valid events: ${Number(s.totalEvents || 0).toLocaleString()}. Unique USGS IDs: ${Number(s.uniqueEventIds || 0).toLocaleString()}. Magnitude types: ${(s.magnitudeTypes || []).join(", ") || "not reported"}. Annual event counts are available for the next regional rate analysis. Data remains in server memory and must be downloaded again after a Render restart or redeploy.`;
+    exportBtn.disabled = false;
+    return data;
+  }
+  async function startGlobalCatalog() {
+    const btn = $("startGlobalCatalog");
+    btn.disabled = true; btn.textContent = "Starting…";
+    try {
+      const response = await fetch("/api/global/catalog/start", { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Unable to start catalog download");
+      await refreshGlobalCatalogStatus();
+      if (globalCatalogPoll) clearInterval(globalCatalogPoll);
+      globalCatalogPoll = setInterval(async () => {
+        try {
+          const status = await refreshGlobalCatalogStatus();
+          if (["completed", "error"].includes(status.status)) {
+            clearInterval(globalCatalogPoll); globalCatalogPoll = null;
+            btn.disabled = false; btn.textContent = "Download worldwide M5+ catalog again";
+          }
+        } catch (error) { $("globalCatalogStatus").textContent = `Status check failed: ${error.message}`; }
+      }, 2500);
+    } catch (error) {
+      $("globalCatalogStatus").textContent = error.message;
+      btn.disabled = false; btn.textContent = "Download worldwide M5+ catalog";
+    }
+  }
+  $("startGlobalCatalog").addEventListener("click", startGlobalCatalog);
+  $("exportGlobalCatalog").addEventListener("click", () => { window.location.href = "/api/global/catalog/export.csv"; });
+  refreshGlobalCatalogStatus().catch(() => {});
 
   $("loadHistory").addEventListener("click",loadHistory);
   window.addEventListener("resize",()=>setTimeout(()=>historyMap.invalidateSize(),100));
