@@ -1239,6 +1239,114 @@ app.get("/api/global/catalog/export.csv", (_req, res) => {
   res.send("\uFEFF" + rows.join("\r\n"));
 });
 
+
+// ==========================================
+// V1.9.0 PROVISIONAL REGIONAL RATE SCREENING
+// Rectangular geographic screening regions only; not official seismic source zones.
+// ==========================================
+const PROVISIONAL_SEISMIC_REGIONS = [
+  { id: "philippines_adjacent", name: "Philippines & nearby", test: (lat, lon) => lat >= 0 && lat <= 25 && lon >= 115 && lon <= 135 },
+  { id: "japan_kuril", name: "Japan-Kuril", test: (lat, lon) => lat >= 25 && lat <= 55 && lon >= 135 && lon <= 165 },
+  { id: "indonesia_sunda", name: "Indonesia-Sunda", test: (lat, lon) => lat >= -15 && lat <= 10 && lon >= 90 && lon <= 135 },
+  { id: "tonga_kermadec", name: "Tonga-Kermadec", test: (lat, lon) => lat >= -40 && lat <= -10 && (lon >= 165 || lon <= -150) },
+  { id: "alaska_aleutian", name: "Alaska-Aleutian", test: (lat, lon) => lat >= 45 && lat <= 66 && lon >= -180 && lon <= -130 },
+  { id: "central_america", name: "Central America-Caribbean", test: (lat, lon) => lat >= 5 && lat <= 30 && lon >= -110 && lon <= -55 },
+  { id: "andes", name: "South America-Andes", test: (lat, lon) => lat >= -60 && lat <= 15 && lon >= -82 && lon <= -60 },
+  { id: "mediterranean", name: "Mediterranean-Alpine", test: (lat, lon) => lat >= 30 && lat <= 48 && lon >= -10 && lon <= 45 },
+  { id: "himalaya", name: "Himalaya-Tibet", test: (lat, lon) => lat >= 25 && lat <= 40 && lon >= 65 && lon <= 105 },
+  { id: "mid_atlantic", name: "Mid-Atlantic Ridge", test: (lat, lon) => lat >= -60 && lat <= 70 && lon >= -45 && lon <= -5 }
+];
+
+function classifyProvisionalRegion(feature) {
+  const c = feature?.geometry?.coordinates || [];
+  const lon = Number(c[0]), lat = Number(c[1]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return "Other / unassigned";
+  const found = PROVISIONAL_SEISMIC_REGIONS.find(r => r.test(lat, lon));
+  return found ? found.name : "Other / unassigned";
+}
+
+function poissonProbability(count, years, windowDays) {
+  const exposureYears = Math.max(Number(years) || 0, 0.0001);
+  const rate = count / exposureYears;
+  const t = windowDays / 365.2425;
+  const p = 1 - Math.exp(-rate * t);
+  // Normal approximation to the Poisson count interval; clearly labeled approximate.
+  const seRate = Math.sqrt(Math.max(count, 0)) / exposureYears;
+  const lowRate = Math.max(0, rate - 1.96 * seRate);
+  const highRate = rate + 1.96 * seRate;
+  return {
+    probability: Number((p * 100).toFixed(3)),
+    lower95: Number(((1 - Math.exp(-lowRate * t)) * 100).toFixed(3)),
+    upper95: Number(((1 - Math.exp(-highRate * t)) * 100).toFixed(3)),
+    annualRate: Number(rate.toFixed(3))
+  };
+}
+
+function buildGlobalRegionalAnalysis(features) {
+  const valid = features.filter(f => f?.properties && Number.isFinite(Number(f.properties.mag)) && Number.isFinite(Number(f.properties.time)) && Array.isArray(f.geometry?.coordinates));
+  const times = valid.map(f => Number(f.properties.time));
+  const start = Math.min(...times), end = Math.max(...times);
+  const years = Math.max((end - start) / 31557600000, 0.01);
+  const windows = [7, 30, 365, 3652.425];
+  const thresholds = [5, 6, 7];
+  const buckets = new Map();
+  for (const f of valid) {
+    const region = classifyProvisionalRegion(f);
+    if (!buckets.has(region)) buckets.set(region, []);
+    buckets.get(region).push(f);
+  }
+  const regionNames = [...PROVISIONAL_SEISMIC_REGIONS.map(r => r.name), "Other / unassigned"];
+  const regions = regionNames.map(name => {
+    const rows = buckets.get(name) || [];
+    const byMagnitude = {};
+    for (const threshold of thresholds) {
+      const count = rows.filter(f => Number(f.properties.mag) >= threshold).length;
+      byMagnitude[`m${threshold}`] = {
+        count,
+        annualRate: Number((count / years).toFixed(3)),
+        probabilities: Object.fromEntries(windows.map(days => [String(days), poissonProbability(count, years, days)]))
+      };
+    }
+    return { name, eventsM5Plus: rows.length, m5: byMagnitude.m5, m6: byMagnitude.m6, m7: byMagnitude.m7 };
+  }).sort((a,b) => b.eventsM5Plus - a.eventsM5Plus);
+  const total = {};
+  for (const threshold of thresholds) {
+    const count = valid.filter(f => Number(f.properties.mag) >= threshold).length;
+    total[`m${threshold}`] = { count, annualRate: Number((count / years).toFixed(3)), probabilities: Object.fromEntries(windows.map(days => [String(days), poissonProbability(count, years, days)])) };
+  }
+  const annualCounts = {};
+  for (const f of valid) {
+    const year = new Date(Number(f.properties.time)).getUTCFullYear();
+    annualCounts[year] = (annualCounts[year] || 0) + 1;
+  }
+  return {
+    generatedAt: new Date().toISOString(), source: "USGS FDSN Event Web Service", periodStart: new Date(start).toISOString(), periodEnd: new Date(end).toISOString(),
+    exposureYears: Number(years.toFixed(2)), totalEventsM5Plus: valid.length, total, regions,
+    annualCounts: Object.entries(annualCounts).map(([year,count])=>({year:Number(year),count})).sort((a,b)=>a.year-b.year),
+    windowsDays: windows, thresholds, regionMethod: "Provisional hand-defined rectangular geographic screening regions with a priority order; not official tectonic source-zone polygons.",
+    limitations: [
+      "Probabilities use a stationary Poisson baseline and assume independent events; earthquake clustering and aftershock sequences violate this assumption.",
+      "The 95% intervals are approximate normal intervals for the historical rate, not full forecast uncertainty intervals.",
+      "USGS catalog completeness varies by region, magnitude, time, network, and magnitude type.",
+      "Magnitude types are mixed and have not been homogenized to moment magnitude.",
+      "Rectangular screening regions are provisional geographic groupings, not official tectonic source zones or hazard maps.",
+      "Philippines & nearby is a broad screening region and differs from the application's Philippines bounding-box count.",
+      "These are retrospective frequency illustrations, not earthquake warnings or exact predictions."
+    ]
+  };
+}
+
+app.get("/api/global/analysis", (_req, res) => {
+  if (!globalCatalogJob || globalCatalogJob.status !== "completed" || !Array.isArray(globalCatalogJob.features)) {
+    return res.status(409).json({ ok: false, error: "Complete the V1.8.0 worldwide catalog download in this server session before running regional analysis." });
+  }
+  try {
+    res.json({ ok: true, analysis: buildGlobalRegionalAnalysis(globalCatalogJob.features) });
+  } catch (error) {
+    res.status(500).json({ ok: false, error: error.message || "Unable to build regional analysis." });
+  }
+});
+
 // ==========================================
 // API: HEALTH CHECK
 // ==========================================
@@ -1247,7 +1355,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.8.0",
+    version: "1.9.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1262,7 +1370,9 @@ app.get("/api/health", (_req, res) => {
       "Historical earthquake CSV export",
       "Historical earthquake sequence identification",
       "Worldwide 30-year M5+ catalog ingestion with annual partitions and deduplication",
-      "Worldwide historical catalog CSV export"
+      "Worldwide historical catalog CSV export",
+      "Provisional worldwide and Philippine-adjacent regional recurrence screening",
+      "Poisson baseline probability illustrations with approximate rate intervals"
     ]
   });
 });
@@ -2028,6 +2138,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.8.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.9.0 running on port ${PORT}`
   );
 });
