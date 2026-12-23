@@ -1241,7 +1241,7 @@ app.get("/api/global/catalog/export.csv", (_req, res) => {
 
 
 // ==========================================
-// V1.9.0 PROVISIONAL REGIONAL RATE SCREENING
+// V1.9.1 PROVISIONAL REGIONAL RATE SCREENING
 // Rectangular geographic screening regions only; not official seismic source zones.
 // ==========================================
 const PROVISIONAL_SEISMIC_REGIONS = [
@@ -1269,17 +1269,29 @@ function poissonProbability(count, years, windowDays) {
   const exposureYears = Math.max(Number(years) || 0, 0.0001);
   const rate = count / exposureYears;
   const t = windowDays / 365.2425;
-  const p = 1 - Math.exp(-rate * t);
-  // Normal approximation to the Poisson count interval; clearly labeled approximate.
+  const expectedEvents = rate * t;
+  const p = 1 - Math.exp(-expectedEvents);
+  // Normal approximation to the historical Poisson rate interval; not forecast uncertainty.
   const seRate = Math.sqrt(Math.max(count, 0)) / exposureYears;
   const lowRate = Math.max(0, rate - 1.96 * seRate);
   const highRate = rate + 1.96 * seRate;
   return {
-    probability: Number((p * 100).toFixed(3)),
-    lower95: Number(((1 - Math.exp(-lowRate * t)) * 100).toFixed(3)),
-    upper95: Number(((1 - Math.exp(-highRate * t)) * 100).toFixed(3)),
-    annualRate: Number(rate.toFixed(3))
+    probability: Number((p * 100).toFixed(4)),
+    lower95: Number(((1 - Math.exp(-lowRate * t)) * 100).toFixed(4)),
+    upper95: Number(((1 - Math.exp(-highRate * t)) * 100).toFixed(4)),
+    annualRate: Number(rate.toFixed(3)),
+    expectedEvents: Number(expectedEvents.toFixed(3)),
+    expectedEventsLower95: Number((lowRate * t).toFixed(3)),
+    expectedEventsUpper95: Number((highRate * t).toFixed(3))
   };
+}
+
+function formatProbabilityWindow(days) {
+  if (days === 7) return '7 days';
+  if (days === 30) return '30 days';
+  if (days === 365) return '1 year';
+  if (days === 3652.425) return '10 years';
+  return `${days} days`;
 }
 
 function buildGlobalRegionalAnalysis(features) {
@@ -1298,6 +1310,7 @@ function buildGlobalRegionalAnalysis(features) {
   const regionNames = [...PROVISIONAL_SEISMIC_REGIONS.map(r => r.name), "Other / unassigned"];
   const regions = regionNames.map(name => {
     const rows = buckets.get(name) || [];
+    const isUnassigned = name === "Other / unassigned";
     const byMagnitude = {};
     for (const threshold of thresholds) {
       const count = rows.filter(f => Number(f.properties.mag) >= threshold).length;
@@ -1307,8 +1320,17 @@ function buildGlobalRegionalAnalysis(features) {
         probabilities: Object.fromEntries(windows.map(days => [String(days), poissonProbability(count, years, days)]))
       };
     }
-    return { name, eventsM5Plus: rows.length, m5: byMagnitude.m5, m6: byMagnitude.m6, m7: byMagnitude.m7 };
-  }).sort((a,b) => b.eventsM5Plus - a.eventsM5Plus);
+    return {
+      name,
+      classification: isUnassigned ? "unassigned" : "provisional_screening_region",
+      isUnassigned,
+      eventsM5Plus: rows.length,
+      m5: byMagnitude.m5, m6: byMagnitude.m6, m7: byMagnitude.m7
+    };
+  }).sort((a,b) => {
+    if (a.isUnassigned !== b.isUnassigned) return a.isUnassigned ? 1 : -1;
+    return b.eventsM5Plus - a.eventsM5Plus;
+  });
   const total = {};
   for (const threshold of thresholds) {
     const count = valid.filter(f => Number(f.properties.mag) >= threshold).length;
@@ -1323,14 +1345,21 @@ function buildGlobalRegionalAnalysis(features) {
     generatedAt: new Date().toISOString(), source: "USGS FDSN Event Web Service", periodStart: new Date(start).toISOString(), periodEnd: new Date(end).toISOString(),
     exposureYears: Number(years.toFixed(2)), totalEventsM5Plus: valid.length, total, regions,
     annualCounts: Object.entries(annualCounts).map(([year,count])=>({year:Number(year),count})).sort((a,b)=>a.year-b.year),
-    windowsDays: windows, thresholds, regionMethod: "Provisional hand-defined rectangular geographic screening regions with a priority order; not official tectonic source-zone polygons.",
+    windowsDays: windows,
+    windowLabels: Object.fromEntries(windows.map(days => [String(days), formatProbabilityWindow(days)])),
+    thresholds,
+    namedRegionCount: regions.filter(r => !r.isUnassigned).length,
+    unassignedEventsM5Plus: regions.find(r => r.isUnassigned)?.eventsM5Plus || 0,
+    regionMethod: "Named rows are provisional hand-defined rectangular geographic screening regions with priority-order assignment; Other / unassigned is a separate residual category and is not a source region. None are official tectonic source-zone polygons.",
     limitations: [
       "Probabilities use a stationary Poisson baseline and assume independent events; earthquake clustering and aftershock sequences violate this assumption.",
       "The 95% intervals are approximate normal intervals for the historical rate, not full forecast uncertainty intervals.",
       "USGS catalog completeness varies by region, magnitude, time, network, and magnitude type.",
       "Magnitude types are mixed and have not been homogenized to moment magnitude.",
-      "Rectangular screening regions are provisional geographic groupings, not official tectonic source zones or hazard maps.",
-      "Philippines & nearby is a broad screening region and differs from the application's Philippines bounding-box count.",
+      "Named rectangular screening regions are provisional geographic groupings, not official tectonic source zones or hazard maps.",
+      "Other / unassigned is a residual category, not a defined source region, and must not be compared as a tectonic source zone.",
+      "Philippines & nearby is a broad screening region and differs from the application's narrower Philippines bounding-box count.",
+      "Expected event counts are long-run averages under the stationary-rate assumption, not guaranteed counts.",
       "These are retrospective frequency illustrations, not earthquake warnings or exact predictions."
     ]
   };
@@ -1355,7 +1384,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.9.0",
+    version: "1.9.1",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1372,7 +1401,9 @@ app.get("/api/health", (_req, res) => {
       "Worldwide 30-year M5+ catalog ingestion with annual partitions and deduplication",
       "Worldwide historical catalog CSV export",
       "Provisional worldwide and Philippine-adjacent regional recurrence screening",
-      "Poisson baseline probability illustrations with approximate rate intervals"
+      "Poisson baseline probability illustrations with approximate rate intervals",
+      "Expected event counts alongside probability of at least one event",
+      "Unassigned events separated from named provisional screening regions"
     ]
   });
 });
@@ -2138,6 +2169,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.9.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V1.9.1 running on port ${PORT}`
   );
 });
