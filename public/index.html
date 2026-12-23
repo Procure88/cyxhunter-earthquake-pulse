@@ -189,10 +189,10 @@
 
 
   <section class="panel" id="regionalAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V1.9.0 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates with illustrative Poisson probabilities for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V1.9.1 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates, probability of at least one event, and expected event counts for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
     <div id="globalAnalysisStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run this analysis.</div>
     <div id="globalAnalysisStats" class="history-stats"></div>
-    <div style="overflow-x:auto;margin-top:12px"><table id="globalRegionTable" style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ 30-day probability</th><th>M6+ 30-day probability</th><th>M7+ 30-day probability</th></tr></thead><tbody><tr><td colspan="6" class="hint" style="padding:10px">No regional analysis loaded.</td></tr></tbody></table></div>
+    <div style="overflow-x:auto;margin-top:12px"><table id="globalRegionTable" style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ probability / expected events</th><th>M6+ probability / expected events</th><th>M7+ probability / expected events</th></tr></thead><tbody><tr><td colspan="6" class="hint" style="padding:10px">No regional analysis loaded.</td></tr></tbody></table></div>
     <div id="globalAnalysisNotes" class="notice" style="margin-top:12px;display:none"></div>
     <div class="notice" style="margin-top:12px"><strong>Scientific caution:</strong> These are exploratory historical-rate illustrations using provisional rectangular regions. They are not official source-zone forecasts, hazard assessments, earthquake warnings, or predictions of when or where the next earthquake will occur.</div>
   </section>
@@ -910,10 +910,21 @@
     if (!globalRegionalAnalysisData) return;
     const a = globalRegionalAnalysisData;
     const windowDays = $("globalAnalysisWindow").value;
-    const pct = v => `${Number(v.probability).toFixed(2)}% (${Number(v.lower95).toFixed(2)}–${Number(v.upper95).toFixed(2)}%)`;
-    $("globalRegionTable").querySelector("thead").innerHTML = `<tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ ${windowDays}d</th><th>M6+ ${windowDays}d</th><th>M7+ ${windowDays}d</th></tr>`;
-    $("globalRegionTable").querySelector("tbody").innerHTML = a.regions.map(r => `<tr><td style="padding:9px;border-top:1px solid var(--border)">${escapeHtml(r.name)}</td><td style="text-align:center;border-top:1px solid var(--border)">${Number(r.eventsM5Plus).toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--border)">${r.m5.annualRate.toFixed(2)}</td><td style="text-align:center;border-top:1px solid var(--border)">${pct(r.m5.probabilities[windowDays])}</td><td style="text-align:center;border-top:1px solid var(--border)">${pct(r.m6.probabilities[windowDays])}</td><td style="text-align:center;border-top:1px solid var(--border)">${pct(r.m7.probabilities[windowDays])}</td></tr>`).join("");
+    const windowLabel = (a.windowLabels && a.windowLabels[windowDays]) || `${windowDays} days`;
+    const fmtProbability = v => {
+      const p = Number(v.probability);
+      const shown = p >= 99.995 ? "≈100%" : `${p.toFixed(2)}%`;
+      return `<strong>${shown}</strong><div class="hint" style="font-size:10px">Expected: ${Number(v.expectedEvents).toLocaleString(undefined,{maximumFractionDigits:3})} events</div><div class="hint" style="font-size:10px">Approx. 95% probability interval: ${Number(v.lower95).toFixed(2)}–${Number(v.upper95).toFixed(2)}%</div>`;
+    };
+    const table = $("globalRegionTable");
+    table.querySelector("thead").innerHTML = `<tr><th style="text-align:left;padding:9px">${"Provisional region"}</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ ${windowLabel}<br><small>Probability / expected count</small></th><th>M6+ ${windowLabel}<br><small>Probability / expected count</small></th><th>M7+ ${windowLabel}<br><small>Probability / expected count</small></th></tr>`;
+    const named = a.regions.filter(r => !r.isUnassigned);
+    const unassigned = a.regions.filter(r => r.isUnassigned);
+    const renderRow = r => `<tr><td style="padding:9px;border-top:1px solid var(--border)">${escapeHtml(r.name)}</td><td style="text-align:center;border-top:1px solid var(--border)">${Number(r.eventsM5Plus).toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--border)">${Number(r.m5.annualRate).toFixed(2)}</td><td style="text-align:center;border-top:1px solid var(--border)">${fmtProbability(r.m5.probabilities[windowDays])}</td><td style="text-align:center;border-top:1px solid var(--border)">${fmtProbability(r.m6.probabilities[windowDays])}</td><td style="text-align:center;border-top:1px solid var(--border)">${fmtProbability(r.m7.probabilities[windowDays])}</td></tr>`;
+    const unassignedHeader = unassigned.length ? `<tr><td colspan="6" style="padding:10px 9px;background:var(--panel2);border-top:2px solid var(--border);font-weight:700">Unassigned events — residual category, not a seismic source region</td></tr>` : "";
+    table.querySelector("tbody").innerHTML = named.map(renderRow).join("") + unassignedHeader + unassigned.map(renderRow).join("");
   }
+
   $("globalAnalysisWindow").addEventListener("change", renderGlobalRegionTable);
 
   async function runGlobalRegionalAnalysis() {
@@ -936,7 +947,7 @@
       ].map(([label,value]) => `<div class="history-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
       renderGlobalRegionTable();
       $("globalAnalysisNotes").style.display = "block";
-      $("globalAnalysisNotes").innerHTML = `<strong>Method and limitations</strong><ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul><p><strong>Region method:</strong> ${escapeHtml(a.regionMethod)}</p><p>Probability columns show the approximate 95% historical-rate interval in parentheses. These are not full predictive uncertainty intervals.</p>`;
+      $("globalAnalysisNotes").innerHTML = `<strong>Method and limitations</strong><ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul><p><strong>Region method:</strong> ${escapeHtml(a.regionMethod)}</p><p><strong>How to read the table:</strong> Probability is the stationary Poisson baseline chance of at least one event in the selected window. Expected events are the average number under the same rate assumption; they are not guaranteed counts. The displayed rate interval is an approximate 95% interval for the historical rate, not a full predictive uncertainty interval.</p><p><strong>Classification:</strong> Named screening regions are shown first. Other / unassigned is separated below and excluded from named-region comparisons. Philippines &amp; nearby is not the same as the Philippines-only bounding box.</p>`;
     } catch (error) {
       status.textContent = `${error.message} Confirm the worldwide catalog is completed in this Render session.`;
     } finally { btn.disabled = false; btn.textContent = "Run regional analysis"; }
