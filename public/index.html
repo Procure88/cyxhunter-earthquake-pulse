@@ -6,6 +6,8 @@
   <title>Cyxhunter Earthquake Pulse</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -39,6 +41,9 @@
     footer{max-width:1400px;margin:auto;padding:0 20px 28px;color:var(--muted);font-size:11px;line-height:1.7}
     a{color:#79bcff}.legend{font-size:11px;color:var(--muted);margin-top:10px}
     .leaflet-popup-content{color:#172033;line-height:1.55}.leaflet-popup-content a{color:#1769aa}
+    .marker-cluster-small,.marker-cluster-medium,.marker-cluster-large{background:rgba(55,182,164,.28)!important}
+    .marker-cluster-small div,.marker-cluster-medium div,.marker-cluster-large div{background:#167d78!important;color:#fff!important;font-weight:800;border:2px solid rgba(255,255,255,.8);box-shadow:0 2px 8px rgba(0,0,0,.35)}
+    .developer-credit{font-size:11px;color:var(--muted);margin-top:4px;letter-spacing:.02em}
 
     .history-content{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(320px,1fr);gap:14px;align-items:start}
     .history-left{min-width:0}.history-map-panel{min-width:0;border:1px solid var(--line);background:#0e192a;border-radius:10px;padding:12px}
@@ -78,7 +83,7 @@
 <body>
 <header>
   <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE</h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
-  <div class="status">● DATA MONITORING ONLINE</div>
+  <div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div>
 </header>
 <main>
   <div class="toolbar">
@@ -107,7 +112,7 @@
         <span><i class="legend-dot" style="background:#f28e45"></i>M 4–5.9</span>
         <span><i class="legend-dot" style="background:#e34d59"></i>M 6+</span>
       </div>
-      <div class="legend">Markers show recorded earthquake epicenters from the selected catalog period. Marker size and color represent reported magnitude. Click a marker for event details.</div>
+      <div class="legend">Markers show recorded earthquake epicenters from the selected catalog period. Nearby events are grouped into numbered clusters; click a cluster to zoom in, or click an individual marker for event details.</div>
     </section>
     <div class="side">
       <section class="panel"><h2>Recent recorded events</h2><div id="events" class="event-list"><div class="loading">Loading earthquake catalog…</div></div></section>
@@ -166,7 +171,7 @@
         <h3>Interactive earthquake timeline map</h3>
         <div class="history-map-count" id="timelineMapCount">Load the timeline to plot monthly epicenters.</div>
         <div id="timelineMap" aria-label="Interactive earthquake timeline map"></div>
-        <div class="timeline-map-note">Select a marker to inspect magnitude, location, date, depth, and the USGS event page. The map changes as you move through months or use playback.</div>
+        <div class="timeline-map-note">Click a numbered cluster to zoom in and separate nearby events. Select an individual marker to inspect magnitude, location, date, depth, and the USGS event page. The map changes as you move through months or use playback.</div>
       </aside>
     </div>
   </section>
@@ -228,9 +233,10 @@
 
 </main>
 <footer>
-  Data attribution: U.S. Geological Survey (USGS). Earthquake information may be revised as additional analysis becomes available. This site is an independent public information tool and is not an official government warning system. For Philippine official bulletins and instructions, follow DOST-PHIVOLCS and local authorities.
+  Map clustering: Leaflet.markercluster. Data attribution: U.S. Geological Survey (USGS). Earthquake information may be revised as additional analysis becomes available. This site is an independent public information tool and is not an official government warning system. For Philippine official bulletins and instructions, follow DOST-PHIVOLCS and local authorities.
 </footer>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
 <script>
   const PHILIPPINES_BOUNDS = L.latLngBounds([[4.3, 115.5], [21.8, 127.5]]);
@@ -245,13 +251,27 @@
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(map);
-  const markers = L.layerGroup().addTo(map);
+  const markers = L.markerClusterGroup({
+    showCoverageOnHover:false,
+    spiderfyOnMaxZoom:true,
+    zoomToBoundsOnClick:true,
+    removeOutsideVisibleBounds:true,
+    maxClusterRadius:55,
+    disableClusteringAtZoom:8
+  }).addTo(map);
   const timelineMap = L.map("timelineMap", { zoomControl:true, minZoom:2, maxZoom:12 }).setView([12.5,122.5],5);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom:18,
     attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(timelineMap);
-  const timelineMarkers = L.featureGroup().addTo(timelineMap);
+  const timelineMarkers = L.markerClusterGroup({
+    showCoverageOnHover:false,
+    spiderfyOnMaxZoom:true,
+    zoomToBoundsOnClick:true,
+    removeOutsideVisibleBounds:true,
+    maxClusterRadius:48,
+    disableClusteringAtZoom:8
+  }).addTo(timelineMap);
   // Independent layers: live dashboard heatmap and timeline heat layer.
   let heatLayer = null;
   let liveHeatLayer = null;
