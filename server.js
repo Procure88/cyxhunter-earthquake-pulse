@@ -13,6 +13,13 @@ const NCR_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const cache = new Map();
 
+// V1.8.0 worldwide historical catalog job (in-memory; free USGS source).
+let globalCatalogJob = null;
+const GLOBAL_CATALOG_YEARS = 30;
+const GLOBAL_CATALOG_MIN_MAG = 5.0;
+const GLOBAL_CATALOG_PAGE_SIZE = 20000;
+
+
 // ==========================================
 // V1.7 OFFICIAL-BOUNDARY GEOGRAPHIC ENGINE
 // Boundary files: faeldon/philippines-json-maps
@@ -1086,6 +1093,153 @@ function buildCsv(features) {
 }
 
 // ==========================================
+// V1.8.0 WORLDWIDE HISTORICAL CATALOG INGESTION
+// Annual UTC partitions + pagination + ID deduplication.
+// ==========================================
+function utcDateString(date) {
+  return date.toISOString().slice(0, 10);
+}
+
+async function fetchGlobalCatalogPage(start, end, offset, limit = GLOBAL_CATALOG_PAGE_SIZE) {
+  const params = new URLSearchParams({
+    format: "geojson",
+    starttime: start.toISOString(),
+    endtime: end.toISOString(),
+    minmagnitude: String(GLOBAL_CATALOG_MIN_MAG),
+    eventtype: "earthquake",
+    orderby: "time-asc",
+    limit: String(limit),
+    offset: String(offset),
+    jsonerror: "true"
+  });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  try {
+    const response = await fetch(`https://earthquake.usgs.gov/fdsnws/event/1/query?${params}`, {
+      signal: controller.signal,
+      headers: { Accept: "application/geo+json" }
+    });
+    if (!response.ok) throw new Error(`USGS HTTP ${response.status} for ${utcDateString(start)} to ${utcDateString(end)}`);
+    const data = await response.json();
+    if (!data || !Array.isArray(data.features)) throw new Error("USGS returned an invalid GeoJSON catalog response.");
+    return data.features;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function summarizeGlobalCatalog(features, start, end) {
+  const valid = features.filter(f => Number.isFinite(Number(f?.properties?.mag)) && Number.isFinite(Number(f?.properties?.time)) && Array.isArray(f?.geometry?.coordinates) && f.geometry.coordinates.length >= 2);
+  const countAt = threshold => valid.filter(f => Number(f.properties.mag) >= threshold).length;
+  const ph = valid.filter(f => {
+    const c = f.geometry.coordinates;
+    return c[1] >= REGIONS.philippines.minlatitude && c[1] <= REGIONS.philippines.maxlatitude && c[0] >= REGIONS.philippines.minlongitude && c[0] <= REGIONS.philippines.maxlongitude;
+  });
+  const years = Math.max((end.getTime() - start.getTime()) / 31557600000, 0.01);
+  const annual = new Map();
+  for (const f of valid) {
+    const year = new Date(Number(f.properties.time)).getUTCFullYear();
+    annual.set(year, (annual.get(year) || 0) + 1);
+  }
+  return {
+    periodStart: start.toISOString(), periodEnd: end.toISOString(), periodYears: Number(years.toFixed(2)),
+    totalEvents: valid.length, magnitude5Plus: countAt(5), magnitude6Plus: countAt(6), magnitude7Plus: countAt(7),
+    philippinesBoundingBoxEvents: ph.length,
+    philippinesM5Plus: ph.filter(f => Number(f.properties.mag) >= 5).length,
+    annualCounts: Array.from(annual.entries()).sort((a,b)=>a[0]-b[0]).map(([year,count])=>({year,count})),
+    uniqueEventIds: new Set(valid.map(f => String(f.id || "")).filter(Boolean)).size,
+    recordsMissingEventId: valid.filter(f => !f.id).length,
+    magnitudeTypes: Array.from(new Set(valid.map(f=>f.properties.magType).filter(Boolean))).sort()
+  };
+}
+
+async function runGlobalCatalogJob(jobId) {
+  const job = globalCatalogJob;
+  if (!job || job.id !== jobId) return;
+  try {
+    const end = new Date();
+    const start = new Date(end);
+    start.setUTCFullYear(start.getUTCFullYear() - GLOBAL_CATALOG_YEARS);
+    const byId = new Map();
+    const cursor = new Date(start);
+    let completedYears = 0;
+    while (cursor < end) {
+      const chunkStart = new Date(cursor);
+      const next = new Date(cursor);
+      next.setUTCFullYear(next.getUTCFullYear() + 1);
+      const chunkEnd = next < end ? new Date(next.getTime() - 1) : end;
+      let offset = 1;
+      let pageCount = 0;
+      while (true) {
+        const page = await fetchGlobalCatalogPage(chunkStart, chunkEnd, offset);
+        pageCount += page.length;
+        for (const feature of page) {
+          if (feature && feature.id) byId.set(String(feature.id), feature);
+        }
+        if (page.length < GLOBAL_CATALOG_PAGE_SIZE) break;
+        offset += page.length;
+      }
+      completedYears++;
+      job.progress = {
+        completedPartitions: completedYears,
+        totalPartitions: GLOBAL_CATALOG_YEARS,
+        partition: `${utcDateString(chunkStart)} to ${utcDateString(chunkEnd)}`,
+        partitionEvents: pageCount,
+        uniqueEvents: byId.size,
+        percent: Math.min(99, Math.round(completedYears / GLOBAL_CATALOG_YEARS * 100))
+      };
+      cursor.setTime(next.getTime());
+      // Small pause between partitions to avoid an unnecessarily aggressive request pattern.
+      await new Promise(resolve => setTimeout(resolve, 180));
+    }
+    const features = Array.from(byId.values()).sort((a,b)=>(a.properties?.time||0)-(b.properties?.time||0));
+    job.features = features;
+    job.summary = summarizeGlobalCatalog(features, start, end);
+    job.status = "completed";
+    job.completedAt = new Date().toISOString();
+    job.progress = { ...job.progress, percent: 100, uniqueEvents: features.length };
+  } catch (error) {
+    job.status = "error";
+    job.error = error.message;
+    job.completedAt = new Date().toISOString();
+  }
+}
+
+app.post("/api/global/catalog/start", (_req, res) => {
+  if (globalCatalogJob && globalCatalogJob.status === "running") {
+    return res.json({ ok: true, jobId: globalCatalogJob.id, status: globalCatalogJob.status, alreadyRunning: true });
+  }
+  const id = `global-${Date.now()}`;
+  globalCatalogJob = {
+    id, status: "running", startedAt: new Date().toISOString(),
+    source: "USGS FDSN Event Web Service", minimumMagnitude: GLOBAL_CATALOG_MIN_MAG,
+    requestedYears: GLOBAL_CATALOG_YEARS, progress: { completedPartitions: 0, totalPartitions: GLOBAL_CATALOG_YEARS, percent: 0 },
+    features: [], summary: null, error: null
+  };
+  setImmediate(() => runGlobalCatalogJob(id));
+  res.status(202).json({ ok: true, jobId: id, status: "running" });
+});
+
+app.get("/api/global/catalog/status", (_req, res) => {
+  if (!globalCatalogJob) return res.json({ status: "not_started", message: "Worldwide historical catalog has not been downloaded in this server session." });
+  const { features, ...publicJob } = globalCatalogJob;
+  res.json(publicJob);
+});
+
+app.get("/api/global/catalog/export.csv", (_req, res) => {
+  if (!globalCatalogJob || globalCatalogJob.status !== "completed") return res.status(409).json({ error: "Complete the worldwide catalog download before exporting." });
+  const rows = [["USGS Event ID","Date and Time UTC","Magnitude","Magnitude Type","Latitude","Longitude","Depth km","Place","Event Type","USGS URL"].map(csvEscape).join(",")];
+  for (const f of globalCatalogJob.features) {
+    const p = f.properties || {}; const c = f.geometry?.coordinates || [];
+    rows.push([f.id || "", Number.isFinite(Number(p.time)) ? new Date(Number(p.time)).toISOString() : "", p.mag ?? "", p.magType || "", c[1] ?? "", c[0] ?? "", c[2] ?? "", p.place || "", p.type || "", p.url || ""].map(csvEscape).join(","));
+  }
+  res.setHeader("Content-Type", "text/csv; charset=utf-8");
+  res.setHeader("Content-Disposition", 'attachment; filename="cyxhunter-worldwide-earthquakes-30years-M5plus.csv"');
+  res.setHeader("X-Returned-Events", String(globalCatalogJob.features.length));
+  res.send("\uFEFF" + rows.join("\r\n"));
+});
+
+// ==========================================
 // API: HEALTH CHECK
 // ==========================================
 
@@ -1093,7 +1247,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.7.8",
+    version: "1.8.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1106,7 +1260,9 @@ app.get("/api/health", (_req, res) => {
       "NCR earthquake screening",
       "CSV export",
       "Historical earthquake CSV export",
-      "Historical earthquake sequence identification"
+      "Historical earthquake sequence identification",
+      "Worldwide 30-year M5+ catalog ingestion with annual partitions and deduplication",
+      "Worldwide historical catalog CSV export"
     ]
   });
 });
@@ -1872,6 +2028,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.7.5 running on port ${PORT} (V1.7.6)`
+    `Cyxhunter Earthquake Pulse V1.8.0 running on port ${PORT}`
   );
 });
