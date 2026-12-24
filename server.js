@@ -1240,6 +1240,69 @@ app.get("/api/global/catalog/export.csv", (_req, res) => {
 });
 
 
+
+// ==========================================
+// V2.0.0 MAGNITUDE SCALE & CATALOG QUALITY DIAGNOSTICS
+// These diagnostics describe the retrieved M5+ catalog. They do not
+// establish completeness below M5 or convert magnitudes to Mw.
+// ==========================================
+function buildMagnitudeQualityAnalysis(features) {
+  const valid = (features || []).filter(f => {
+    const p = f?.properties || {}; const c = f?.geometry?.coordinates || [];
+    return Number.isFinite(Number(p.mag)) && Number.isFinite(Number(p.time)) &&
+      Number.isFinite(Number(c[0])) && Number.isFinite(Number(c[1]));
+  });
+  const typeCounts = new Map();
+  const annual = new Map();
+  const momentTypes = new Set(["mw", "mww", "mwc", "mwb", "mwr", "mwp"]);
+  let momentFamily = 0, otherScales = 0, missingType = 0;
+  for (const f of valid) {
+    const p = f.properties || {};
+    const raw = String(p.magType || "").trim();
+    const type = raw ? raw.toLowerCase() : "unknown";
+    typeCounts.set(type, (typeCounts.get(type) || 0) + 1);
+    if (!raw) missingType++;
+    else if (momentTypes.has(type)) momentFamily++;
+    else otherScales++;
+    const year = new Date(Number(p.time)).getUTCFullYear();
+    if (!annual.has(year)) annual.set(year, { year, total: 0, momentFamily: 0, otherScales: 0 });
+    const row = annual.get(year); row.total++;
+    if (momentTypes.has(type)) row.momentFamily++; else row.otherScales++;
+  }
+  const years = Array.from(annual.values()).sort((a,b)=>a.year-b.year);
+  const firstYear = years.length ? years[0].year : null;
+  const lastYear = years.length ? years[years.length-1].year : null;
+  const countByThreshold = threshold => valid.filter(f => Number(f.properties.mag) >= threshold).length;
+  return {
+    generatedAt: new Date().toISOString(), source: "USGS FDSN Event Web Service",
+    catalogThreshold: "M5.0+ reported magnitude; mixed magnitude scales",
+    totalValidEvents: valid.length, uniqueEventIds: new Set(valid.map(f=>String(f.id || "")).filter(Boolean)).size,
+    firstYear, lastYear, annualYearBuckets: years.length, annualCounts: years,
+    magnitudeTypes: Array.from(typeCounts.entries()).map(([type,count])=>({type,count,sharePercent:Number((count/Math.max(valid.length,1)*100).toFixed(2))})).sort((a,b)=>b.count-a.count),
+    momentMagnitudeFamily: { count: momentFamily, sharePercent: Number((momentFamily/Math.max(valid.length,1)*100).toFixed(2)), types: Array.from(momentTypes) },
+    otherOrNonMomentScales: { count: otherScales, sharePercent: Number((otherScales/Math.max(valid.length,1)*100).toFixed(2)) },
+    missingMagnitudeType: missingType,
+    reportedMagnitudeThresholds: [5,5.5,6,6.5,7,7.5,8].map(magnitude=>({magnitude,count:countByThreshold(magnitude)})),
+    diagnostics: { duplicateIds: valid.length - new Set(valid.map(f=>String(f.id || "")).filter(Boolean)).size, invalidRowsExcluded: (features || []).length-valid.length, yearsWithRecords: years.length },
+    limitations: [
+      "This catalog contains only events with reported magnitude M5.0 or greater; it cannot determine completeness below M5.0.",
+      "Magnitude types are mixed. The Mw family is identified for separate inspection, not treated as a calibrated conversion of mb, Ms, ML, or other scales.",
+      "The Mw-family subset is not a complete or unbiased substitute for a homogenized moment-magnitude catalog.",
+      "Annual count changes can reflect seismicity, network coverage, catalog practices, and magnitude-type availability; they are not by themselves proof of catalog completeness.",
+      "A defensible completeness magnitude (Mc) requires magnitude-frequency analysis using a sufficiently complete lower-magnitude catalog, region-specific assessment, and sensitivity checks."
+    ],
+    interpretation: "V2.0.0 Phase 1 diagnostic only. Do not fit or publish a Gutenberg–Richter b-value from this M5+ mixed-scale catalog as if it were a complete, homogenized catalog."
+  };
+}
+
+app.get("/api/global/catalog/quality", (_req, res) => {
+  if (!globalCatalogJob || globalCatalogJob.status !== "completed" || !Array.isArray(globalCatalogJob.features)) {
+    return res.status(409).json({ ok: false, error: "Complete the worldwide M5+ catalog download in this server session before running magnitude diagnostics." });
+  }
+  try { res.json({ ok: true, analysis: buildMagnitudeQualityAnalysis(globalCatalogJob.features) }); }
+  catch (error) { res.status(500).json({ ok: false, error: error.message || "Unable to analyze catalog quality." }); }
+});
+
 // ==========================================
 // V1.9.1 PROVISIONAL REGIONAL RATE SCREENING
 // Rectangular geographic screening regions only; not official seismic source zones.
@@ -1384,7 +1447,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "1.9.1",
+    version: "2.0.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1403,7 +1466,8 @@ app.get("/api/health", (_req, res) => {
       "Provisional worldwide and Philippine-adjacent regional recurrence screening",
       "Poisson baseline probability illustrations with approximate rate intervals",
       "Expected event counts alongside probability of at least one event",
-      "Unassigned events separated from named provisional screening regions"
+      "Unassigned events separated from named provisional screening regions",
+      "Magnitude-type distribution and catalog-quality diagnostics (M5+ dataset; no unsupported completeness claim)"
     ]
   });
 });
@@ -2169,6 +2233,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V1.9.1 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.0.0 running on port ${PORT}`
   );
 });
