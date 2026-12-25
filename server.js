@@ -1726,7 +1726,7 @@ app.post("/api/global/catalog/reconcile", express.text({ type: ["text/csv", "app
 
 
 // ==========================================
-// V2.4.1 TECTONIC SOURCE DIAGNOSTICS + REGIONAL RECURRENCE
+// V2.4.2 TECTONIC SOURCE DIAGNOSTICS + REGIONAL RECURRENCE
 // Official mapped features are context layers, not complete source-zone polygons.
 // ==========================================
 const TECTONIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -1782,7 +1782,7 @@ async function loadTectonicFeatures(force=false) {
     return { key:source.key, name:source.name, url:source.candidates[0].url, sourceUrl:source.candidates[0].sourceUrl, scope:source.scope,
       status:"unavailable", featureCount:null, error:lastError };
   }));
-  const data = { generatedAt:new Date().toISOString(), sources,
+  const data = { generatedAt:new Date().toISOString(), sources:results,
     summary:{available:results.filter(x=>x.status==="available").length, unavailable:results.filter(x=>x.status!=="available").length},
     retrievalNote:"Availability is verified by reading ArcGIS layer metadata and querying the feature count. Geometries are not downloaded by this diagnostic endpoint.",
     caveat:"Faults, trenches and plate-boundary traces are tectonic context features. They are not interchangeable with complete, validated earthquake source-zone polygons." };
@@ -1830,7 +1830,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.1",
+    version: "2.4.2",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
