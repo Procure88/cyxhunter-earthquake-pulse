@@ -1303,6 +1303,96 @@ app.get("/api/global/catalog/quality", (_req, res) => {
   catch (error) { res.status(500).json({ ok: false, error: error.message || "Unable to analyze catalog quality." }); }
 });
 
+
+// ==========================================
+// V2.2.0 CONDITIONAL MAGNITUDE-FREQUENCY ANALYSIS
+// Uses only reported Mw-family events from the M5+ catalog.
+// The M5 threshold is a selection threshold, NOT an estimated Mc.
+// ==========================================
+function isMomentMagnitudeType(value) {
+  return ["mw", "mww", "mwc", "mwb", "mwr", "mwp"].includes(String(value || "").trim().toLowerCase());
+}
+function calculateBValue(magnitudes, minMagnitude = 5, binWidth = 0.1) {
+  const values = magnitudes.filter(Number.isFinite).filter(v => v >= minMagnitude);
+  if (values.length < 30) return { status: "insufficient_sample", sampleSize: values.length, minimumRequired: 30 };
+  const mean = average(values);
+  const denominator = mean - (minMagnitude - binWidth / 2);
+  if (!(denominator > 0)) return { status: "not_estimable", sampleSize: values.length };
+  const b = Math.LOG10E / denominator;
+  // Nonparametric bootstrap interval for sampling uncertainty, conditional on the selected sample.
+  let seed = (values.length * 2654435761) >>> 0;
+  const random = () => { seed = (1664525 * seed + 1013904223) >>> 0; return seed / 4294967296; };
+  const boot = [];
+  for (let k = 0; k < 400; k++) {
+    let sum = 0;
+    for (let j = 0; j < values.length; j++) sum += values[Math.floor(random() * values.length)];
+    const d = sum / values.length - (minMagnitude - binWidth / 2);
+    if (d > 0) boot.push(Math.LOG10E / d);
+  }
+  boot.sort((a,b)=>a-b);
+  const quantile = q => boot[Math.min(boot.length - 1, Math.max(0, Math.floor(q * (boot.length - 1))))];
+  return {
+    status: "conditional_estimate",
+    sampleSize: values.length,
+    minimumMagnitudeUsed: minMagnitude,
+    binWidthAssumed: binWidth,
+    bValue: Number(b.toFixed(3)),
+    bootstrap95: boot.length ? [Number(quantile(0.025).toFixed(3)), Number(quantile(0.975).toFixed(3))] : null,
+    meanMagnitude: Number(mean.toFixed(3)),
+    method: "Aki-Utsu maximum-likelihood estimate with 0.1 magnitude-bin correction; percentile bootstrap interval (400 resamples)."
+  };
+}
+function buildMagnitudeFrequencyAnalysis(features) {
+  const valid = (features || []).filter(f => f?.id && Number.isFinite(Number(f.properties?.mag)) &&
+    Number.isFinite(Number(f.properties?.time)) && Array.isArray(f.geometry?.coordinates) &&
+    Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])));
+  const mw = valid.filter(f => isMomentMagnitudeType(f.properties?.magType));
+  const thresholds = [5,5.5,6,6.5,7,7.5,8];
+  const cumulative = thresholds.map(m => ({
+    threshold: m,
+    allReportedScales: valid.filter(f=>Number(f.properties.mag)>=m).length,
+    mwFamily: mw.filter(f=>Number(f.properties.mag)>=m).length
+  }));
+  const regions = [...PROVISIONAL_SEISMIC_REGIONS.map(r=>r.name), "Other / unassigned"].map(name => {
+    const rows = mw.filter(f=>classifyProvisionalRegion(f)===name);
+    const mags = rows.map(f=>Number(f.properties.mag));
+    const fit = calculateBValue(mags,5,0.1);
+    return {name, classification:name==="Other / unassigned"?"unassigned":"provisional_screening_region",
+      eventCount:rows.length, ...fit};
+  }).sort((a,b)=>b.eventCount-a.eventCount);
+  const allFit = calculateBValue(mw.map(f=>Number(f.properties.mag)),5,0.1);
+  const bins = [];
+  for(let lo=5;lo<8.5;lo+=0.5){
+    const hi=lo+0.5;
+    bins.push({range:`${lo.toFixed(1)}–${(hi-0.1).toFixed(1)}`,
+      allReportedScales:valid.filter(f=>Number(f.properties.mag)>=lo && Number(f.properties.mag)<hi).length,
+      mwFamily:mw.filter(f=>Number(f.properties.mag)>=lo && Number(f.properties.mag)<hi).length});
+  }
+  return {
+    generatedAt:new Date().toISOString(), source:"USGS FDSN Event Web Service",
+    catalogThreshold:"M5.0+ reported magnitude", totalValidRecords:valid.length,
+    mwFamilyRecords:mw.length, mwFamilySharePercent:Number((mw.length/Math.max(valid.length,1)*100).toFixed(2)),
+    overall:allFit, cumulative, bins, regions,
+    completeness:{status:"not_estimated", selectedMinimum:5, note:"The catalog was downloaded with a reported M5.0+ threshold. This truncation cannot establish the true magnitude of completeness (Mc)."},
+    interpretation:"The b-value is conditional on reported Mw-family events in this M5+ catalog. It is an exploratory magnitude-frequency slope, not a validated regional hazard forecast.",
+    limitations:[
+      "Only USGS records whose reported magnitude type is in the Mw family (Mw, Mww, Mwc, Mwb, Mwr, Mwp) are fitted. Other scales are not converted.",
+      "The dataset starts at reported M5.0; Mc cannot be estimated from a catalog truncated at M5.0.",
+      "The M5.0 fitting threshold is a data-selection threshold, not a claim that each region is complete above M5.0.",
+      "Regional groups are provisional rectangular screening regions, not official tectonic source zones.",
+      "The bootstrap interval describes sampling variation conditional on this selected catalog; it does not include catalog completeness, magnitude uncertainty, or model uncertainty.",
+      "The simple Gutenberg–Richter relationship may not fit every region or magnitude range. Results require sensitivity analysis and independent validation.",
+      "No output predicts the date, time, epicenter, or magnitude of the next earthquake."
+    ]
+  };
+}
+app.get("/api/global/catalog/magnitude-frequency", (_req,res)=>{
+  if(!globalCatalogJob || globalCatalogJob.status!=="completed" || !Array.isArray(globalCatalogJob.features))
+    return res.status(409).json({ok:false,error:"Complete the worldwide M5+ catalog download in this Render session first."});
+  try { res.json({ok:true,analysis:buildMagnitudeFrequencyAnalysis(globalCatalogJob.features)}); }
+  catch(error) { res.status(500).json({ok:false,error:error.message||"Magnitude-frequency analysis failed."}); }
+});
+
 // ==========================================
 // V1.9.1 PROVISIONAL REGIONAL RATE SCREENING
 // Rectangular geographic screening regions only; not official seismic source zones.
@@ -1529,7 +1619,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.1.0",
+    version: "2.2.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1550,7 +1640,9 @@ app.get("/api/health", (_req, res) => {
       "Expected event counts alongside probability of at least one event",
       "Unassigned events separated from named provisional screening regions",
       "Magnitude-type distribution and catalog-quality diagnostics (M5+ dataset; no unsupported completeness claim)",
-      "Prior-versus-current worldwide catalog reconciliation by USGS event ID"
+      "Prior-versus-current worldwide catalog reconciliation by USGS event ID",
+      "Conditional Mw-family magnitude-frequency analysis with bootstrap intervals",
+      "Regional Gutenberg-Richter b-value screening with explicit completeness limitations"
     ]
   });
 });
@@ -2316,6 +2408,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.1.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.2.0 running on port ${PORT}`
   );
 });
