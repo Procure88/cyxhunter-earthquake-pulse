@@ -1983,7 +1983,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.6",
+    version: "2.4.7",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2010,11 +2010,10 @@ app.get("/api/health", (_req, res) => {
       "Open-ended M8.0+ magnitude bin and automatic magnitude-bin reconciliation",
       "Explicit warning that event-level bootstrap intervals do not preserve earthquake-sequence dependence",
       "Space-time block bootstrap and magnitude-threshold sensitivity analysis",
-      "PHIVOLCS active-fault and trench context layers with source availability reporting",
+      "Browser-loaded global tectonic plate-boundary context overlay (external HIFLD GeoJSON source)",
       "DNS, HTTPS, TLS/network, HTTP and ArcGIS-stage tectonic source diagnostics with CSV export",
       "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
       "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
-      "USGS global tectonic plate-boundary context layer",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations"
     ]
   });
@@ -2781,6 +2780,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.4.5 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.4.7 running on port ${PORT}`
   );
 });
