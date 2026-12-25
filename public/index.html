@@ -234,7 +234,7 @@
 
 
   <section class="panel" id="regionalRecurrenceV24Panel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.2 Regional Tectonic Context &amp; Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Check tectonic data sources</button><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.3 Tectonic Connectivity Diagnostics &amp; Regional Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Run network diagnostics</button><a class="button" href="/api/tectonic/features/diagnostic.csv?refresh=1" style="display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none">Download diagnostic CSV</a><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
     <div id="tectonicFeatureStatus" class="hint" style="margin:12px 0">Check the availability of PHIVOLCS and USGS tectonic context services.</div>
     <div id="tectonicFeatureSources" class="pattern-grid"></div>
     <div id="regionalRecurrenceStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run regional recurrence screening.</div>
@@ -1056,13 +1056,13 @@
 
 
   async function loadTectonicFeatureSources() {
-    const btn=$("loadTectonicFeatures"), status=$("tectonicFeatureStatus"); btn.disabled=true; btn.textContent="Checking…"; status.textContent="Checking PHIVOLCS and USGS GIS services. This may take a few seconds…";
+    const btn=$("loadTectonicFeatures"), status=$("tectonicFeatureStatus"); btn.disabled=true; btn.textContent="Checking…"; status.textContent="Checking DNS, HTTPS metadata and ArcGIS feature-count requests independently…";
     try {
       const response=await fetch("/api/tectonic/features?refresh=1"); const data=await response.json(); if(!response.ok||!data.ok) throw new Error(data.error||"Unable to check tectonic sources.");
-      status.textContent=`Checked ${new Date(data.generatedAt).toLocaleString()}. Available: ${data.summary.available}; unavailable: ${data.summary.unavailable}.`;
-      $("tectonicFeatureSources").innerHTML=data.sources.map(s=>`<div class="pattern-subpanel"><h3>${escapeHtml(s.name)}</h3><p><strong>Status:</strong> ${escapeHtml(s.status)}</p><p><strong>Features:</strong> ${s.featureCount===null?"Not retrieved":Number(s.featureCount).toLocaleString()}</p><p class="hint">${escapeHtml(s.error||s.scope)} </p><a href="${escapeHtml(s.sourceUrl)}" target="_blank" rel="noopener">Open source service</a></div>`).join("");
+      status.textContent=`Checked ${new Date(data.generatedAt).toLocaleString()}. Available: ${data.summary.available}; unavailable: ${data.summary.unavailable}. ${escapeHtml(data.diagnosticMethod||"")}`;
+      $("tectonicFeatureSources").innerHTML=data.sources.map(s=>`<div class="pattern-subpanel"><h3>${escapeHtml(s.name)}</h3><p><strong>Status:</strong> ${escapeHtml(s.status)}</p><p><strong>DNS:</strong> ${escapeHtml(s.dns?.status||"not reported")}</p><p><strong>Metadata:</strong> ${escapeHtml(s.metadata?.status||"not reported")}${s.metadata?.elapsedMs?` (${s.metadata.elapsedMs} ms)`:""}</p><p><strong>Feature count:</strong> ${s.featureCount===null?"Not retrieved":Number(s.featureCount).toLocaleString()}</p><p><strong>Count query:</strong> ${escapeHtml(s.featureCountCheck?.status||"not reported")}${s.featureCountCheck?.elapsedMs?` (${s.featureCountCheck.elapsedMs} ms)`:""}</p><p class="hint">${escapeHtml(s.error||s.failureStage||s.scope)} ${s.dns?.code?`· DNS ${escapeHtml(s.dns.code)}`:""} ${s.metadata?.code?`· ${escapeHtml(s.metadata.code)}`:""}</p><a href="${escapeHtml(s.sourceUrl)}" target="_blank" rel="noopener">Open source service</a></div>`).join("");
       $("tectonicFeatureSources").insertAdjacentHTML("beforeend",`<div class="notice" style="grid-column:1/-1">${escapeHtml(data.caveat)}</div>`);
-    } catch(error) { status.textContent=error.message; } finally { btn.disabled=false; btn.textContent="Check tectonic data sources"; }
+    } catch(error) { status.textContent=error.message; } finally { btn.disabled=false; btn.textContent="Run network diagnostics"; }
   }
   $("loadTectonicFeatures").addEventListener("click",loadTectonicFeatureSources);
   async function runRegionalRecurrenceV24() {
