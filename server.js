@@ -1,6 +1,7 @@
 const express = require("express");
 const path = require("path");
 const dns = require("node:dns").promises;
+const https = require("node:https");
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1821,6 +1822,59 @@ app.get("/api/tectonic/features/diagnostic.csv",async(req,res)=>{
   } catch(error) {res.status(502).json({ok:false,error:error.message||"Unable to export diagnostics."});}
 });
 
+
+
+// ==========================================
+// V2.4.4 GENERAL OUTBOUND HTTPS CONNECTIVITY DIAGNOSTICS
+// These probes do not alter tectonic data or recurrence calculations.
+function httpsProbe(url, family=null, timeoutMs=10000) {
+  return new Promise(resolve => {
+    const started=Date.now();
+    let settled=false;
+    const finish=result=>{if(settled)return;settled=true;resolve({...result,elapsedMs:Date.now()-started});};
+    let parsed;
+    try { parsed=new URL(url); } catch(error) { return finish({status:"failed",category:"invalid_url",error:error.message}); }
+    const options={protocol:parsed.protocol,hostname:parsed.hostname,port:parsed.port||443,path:parsed.pathname+parsed.search,method:"GET",headers:{Accept:"application/json,text/html,*/*","User-Agent":"Cyxhunter-Earthquake-Pulse/2.4.4"},...(family?{family}:{}),timeout:timeoutMs};
+    const req=https.request(options,res=>{
+      res.resume();
+      finish({status:"responded",httpStatus:res.statusCode,category:res.statusCode>=200&&res.statusCode<400?"http_success":"http_error",tlsAuthorized:!!res.socket.authorized,tlsProtocol:res.socket.getProtocol?.()||null});
+    });
+    req.on("timeout",()=>req.destroy(Object.assign(new Error(`HTTPS request timed out after ${timeoutMs}ms`),{code:"ETIMEDOUT"})));
+    req.on("error",error=>{
+      const code=error.code||null;
+      let category="network_or_tls_failure";
+      if(code==="ETIMEDOUT"||code==="UND_ERR_CONNECT_TIMEOUT")category="timeout";
+      else if(code&&/CERT|SSL|TLS/.test(code)||/certificate|tls|ssl/i.test(error.message))category="tls_or_certificate_failure";
+      else if(["ECONNREFUSED","ECONNRESET","EHOSTUNREACH","ENETUNREACH","EPIPE"].includes(code))category="connection_failure";
+      finish({status:"failed",category,code,error:error.message});
+    });
+    req.end();
+  });
+}
+async function runNetworkConnectivityDiagnostics() {
+  const probes=[
+    {key:"usgs_homepage",name:"USGS HTTPS homepage",url:"https://earthquake.usgs.gov/"},
+    {key:"usgs_fdsn_api",name:"USGS FDSN event API",url:"https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&limit=1"},
+    {key:"phivolcs_homepage",name:"PHIVOLCS HTTPS homepage",url:"https://www.phivolcs.dost.gov.ph/"},
+    {key:"phivolcs_gis",name:"PHIVOLCS GIS HTTPS host",url:"https://gisweb.phivolcs.dost.gov.ph/"}
+  ];
+  const results=[];
+  for(const probe of probes){
+    let addresses=[];
+    try{addresses=await dns.lookup(new URL(probe.url).hostname,{all:true,verbatim:true});}
+    catch(error){results.push({...probe,dns:{status:"failed",code:error.code||null,error:error.message},https:{status:"not_tested"}});continue;}
+    const families=[...new Set(addresses.map(x=>x.family))].sort();
+    const familyResults=[];
+    for(const family of families){familyResults.push({family,...await httpsProbe(probe.url,family,10000)});}
+    results.push({...probe,dns:{status:"resolved",addresses:addresses.map(x=>({address:x.address,family:x.family}))},https:{status:familyResults.some(x=>x.status==="responded")?"responded":"failed",familyResults}});
+  }
+  return {generatedAt:new Date().toISOString(),method:"DNS lookup followed by direct Node HTTPS requests using available address families; 10-second timeout per family.",probes:results,summary:{responded:results.filter(x=>x.https.status==="responded").length,failed:results.filter(x=>x.https.status==="failed").length},caveat:"A successful homepage or API probe does not guarantee that a particular ArcGIS layer query is available. HTTP responses, including non-2xx statuses, demonstrate that an HTTPS server responded."};
+}
+app.get("/api/tectonic/network-diagnostics",async(_req,res)=>{
+  try{res.json({ok:true,...await runNetworkConnectivityDiagnostics()});}
+  catch(error){res.status(502).json({ok:false,error:error.message||"Network diagnostics failed."});}
+});
+
 function poissonRecurrenceSummary(count, exposureYears, threshold) {
   const years=Math.max(Number(exposureYears)||0,0.01), rate=count/years;
   const z=1.96, denom=1+z*z/Math.max(count,1);
@@ -1858,7 +1912,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.3",
+    version: "2.4.4",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1887,6 +1941,7 @@ app.get("/api/health", (_req, res) => {
       "Space-time block bootstrap and magnitude-threshold sensitivity analysis",
       "PHIVOLCS active-fault and trench context layers with source availability reporting",
       "DNS, HTTPS, TLS/network, HTTP and ArcGIS-stage tectonic source diagnostics with CSV export",
+      "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
       "USGS global tectonic plate-boundary context layer",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations"
     ]
@@ -2654,6 +2709,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.3.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.4.4 running on port ${PORT}`
   );
 });
