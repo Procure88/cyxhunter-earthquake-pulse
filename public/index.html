@@ -219,6 +219,19 @@
     <div class="hint" style="margin-top:10px">Scientific note: M5.0 is the download threshold, not an estimated magnitude of completeness (Mc). b-values are conditional estimates and must not be interpreted as earthquake forecasts.</div>
   </section>
 
+
+  <section class="panel" id="sequenceAwarePanel" style="margin-top:14px">
+    <div class="history-head">
+      <div><h2 style="margin:0 0 5px">V2.3.0 Sequence-Aware Uncertainty &amp; Sensitivity Analysis</h2>
+      <div class="hint">Compares event-level bootstrap intervals with a coarse space-time block bootstrap and tests selected magnitude thresholds.</div></div>
+      <button id="runSequenceAware" type="button">Run sequence-aware analysis</button>
+    </div>
+    <div id="sequenceAwareStatus" class="hint" style="margin-top:10px">Download the worldwide catalog first, then run this analysis.</div>
+    <div id="sequenceAwarePrimary" class="history-stats" style="margin-top:12px"></div>
+    <div id="sequenceAwareSensitivity" style="overflow:auto;margin-top:12px">No sensitivity results loaded.</div>
+    <div id="sequenceAwareNotes" class="notice" style="display:none;margin-top:12px"></div>
+  </section>
+
   <section class="panel" id="catalogReconciliationPanel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Catalog Snapshot Reconciliation</h2><div class="hint">Compare a previously downloaded worldwide CSV with the current catalog loaded in this Render session.</div></div><div class="history-controls"><input id="priorCatalogCsv" type="file" accept=".csv,text/csv" aria-label="Choose previous worldwide catalog CSV"><button id="runCatalogReconciliation" type="button">Compare catalog snapshots</button></div></div>
     <div id="catalogReconciliationStatus" class="hint" style="margin:12px 0">Download the current worldwide catalog, then select an earlier V1.8/V1.9/V2.0 worldwide CSV to compare.</div>
@@ -1003,6 +1016,32 @@
     finally { btn.disabled = false; btn.textContent = "Run magnitude-frequency analysis"; }
   }
   $("runMagnitudeFrequency").addEventListener("click", runMagnitudeFrequencyAnalysis);
+
+
+  async function runSequenceAwareAnalysis() {
+    const btn=$("runSequenceAware"), status=$("sequenceAwareStatus");
+    btn.disabled=true; btn.textContent="Analyzing…";
+    status.textContent="Building space-time blocks and running 400 bootstrap replicates…";
+    try {
+      const response=await fetch("/api/global/catalog/sequence-aware");
+      const data=await response.json();
+      if(!response.ok || !data.ok) throw new Error(data.error || "Sequence-aware analysis failed.");
+      const a=data.analysis, p=a.primary;
+      status.textContent=`Analysis completed ${new Date(a.generatedAt).toLocaleString()}. ${Number(p.sampleSize||0).toLocaleString()} Mw-family events included.`;
+      const ci=p.bootstrap95 ? `${p.bootstrap95[0].toFixed(3)}–${p.bootstrap95[1].toFixed(3)}` : "Unavailable";
+      $("sequenceAwarePrimary").innerHTML=[
+        ["Space-time block b-value",p.bValue===undefined?"—":p.bValue.toFixed(3)],
+        ["Block-bootstrap 95% interval",ci],
+        ["Space-time blocks",Number(p.blockCount||0).toLocaleString()],
+        ["Successful replicates",`${Number(p.replicateCount||0).toLocaleString()} / 400`]
+      ].map(([label,value])=>`<div class="history-stat"><span class="label">${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`).join("");
+      $("sequenceAwareSensitivity").innerHTML=`<h3>Magnitude-threshold sensitivity</h3><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:7px">Threshold</th><th>Events</th><th>Event-level b</th><th>Event-level 95% CI</th><th>Block 95% CI</th></tr></thead><tbody>${a.sensitivity.map(r=>`<tr><td style="padding:6px;border-top:1px solid var(--line)">M${r.minimumMagnitude}+</td><td style="text-align:center;border-top:1px solid var(--line)">${Number(r.sampleSize).toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.eventLevel.bValue===undefined?"—":r.eventLevel.bValue.toFixed(3)}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.eventLevel.bootstrap95?r.eventLevel.bootstrap95.map(v=>v.toFixed(3)).join("–"):"—"}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.spaceTimeBlock.bootstrap95?r.spaceTimeBlock.bootstrap95.map(v=>v.toFixed(3)).join("–"):"—"}</td></tr>`).join("")}</tbody></table><p class="hint">Space-time blocks use 30-day periods and 5° latitude/longitude tiles.</p>`;
+      $("sequenceAwareNotes").style.display="block";
+      $("sequenceAwareNotes").innerHTML=`<strong>Interpretation</strong><p>${escapeHtml(a.interpretation)}</p><p>${escapeHtml(p.caveat||"")}</p><ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>`;
+    } catch(error) { status.textContent=`${error.message} Confirm the worldwide catalog is completed in this Render session.`; }
+    finally { btn.disabled=false; btn.textContent="Run sequence-aware analysis"; }
+  }
+  $("runSequenceAware").addEventListener("click",runSequenceAwareAnalysis);
 
   async function runCatalogSnapshotReconciliation() {
     const input = $("priorCatalogCsv"); const btn = $("runCatalogReconciliation");
