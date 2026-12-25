@@ -232,6 +232,17 @@
     <div id="sequenceAwareNotes" class="notice" style="display:none;margin-top:12px"></div>
   </section>
 
+
+  <section class="panel" id="regionalRecurrenceV24Panel" style="margin-top:14px">
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.0 Regional Tectonic Context &amp; Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Check tectonic data sources</button><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
+    <div id="tectonicFeatureStatus" class="hint" style="margin:12px 0">Check the availability of PHIVOLCS and USGS tectonic context services.</div>
+    <div id="tectonicFeatureSources" class="pattern-grid"></div>
+    <div id="regionalRecurrenceStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run regional recurrence screening.</div>
+    <div id="regionalRecurrenceTable" style="overflow:auto;margin-top:12px">No regional recurrence results loaded.</div>
+    <div id="regionalRecurrenceNotes" class="notice" style="display:none;margin-top:12px"></div>
+    <p class="hint" style="margin-top:10px">Official fault/trench/plate-boundary traces are tectonic context, not complete earthquake source zones. Recurrence regions in this release remain provisional rectangular screening areas. No result predicts the next earthquake.</p>
+  </section>
+
   <section class="panel" id="catalogReconciliationPanel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Catalog Snapshot Reconciliation</h2><div class="hint">Compare a previously downloaded worldwide CSV with the current catalog loaded in this Render session.</div></div><div class="history-controls"><input id="priorCatalogCsv" type="file" accept=".csv,text/csv" aria-label="Choose previous worldwide catalog CSV"><button id="runCatalogReconciliation" type="button">Compare catalog snapshots</button></div></div>
     <div id="catalogReconciliationStatus" class="hint" style="margin:12px 0">Download the current worldwide catalog, then select an earlier V1.8/V1.9/V2.0 worldwide CSV to compare.</div>
@@ -1042,6 +1053,29 @@
     finally { btn.disabled=false; btn.textContent="Run sequence-aware analysis"; }
   }
   $("runSequenceAware").addEventListener("click",runSequenceAwareAnalysis);
+
+
+  async function loadTectonicFeatureSources() {
+    const btn=$("loadTectonicFeatures"), status=$("tectonicFeatureStatus"); btn.disabled=true; btn.textContent="Checking…"; status.textContent="Checking PHIVOLCS and USGS GIS services. This may take a few seconds…";
+    try {
+      const response=await fetch("/api/tectonic/features?refresh=1"); const data=await response.json(); if(!response.ok||!data.ok) throw new Error(data.error||"Unable to check tectonic sources.");
+      status.textContent=`Checked ${new Date(data.generatedAt).toLocaleString()}. Available: ${data.summary.available}; unavailable: ${data.summary.unavailable}.`;
+      $("tectonicFeatureSources").innerHTML=data.sources.map(s=>`<div class="pattern-subpanel"><h3>${escapeHtml(s.name)}</h3><p><strong>Status:</strong> ${escapeHtml(s.status)}</p><p><strong>Features:</strong> ${s.featureCount===null?"Not retrieved":Number(s.featureCount).toLocaleString()}</p><p class="hint">${escapeHtml(s.error||s.scope)} </p><a href="${escapeHtml(s.sourceUrl)}" target="_blank" rel="noopener">Open source service</a></div>`).join("");
+      $("tectonicFeatureSources").insertAdjacentHTML("beforeend",`<div class="notice" style="grid-column:1/-1">${escapeHtml(data.caveat)}</div>`);
+    } catch(error) { status.textContent=error.message; } finally { btn.disabled=false; btn.textContent="Check tectonic data sources"; }
+  }
+  $("loadTectonicFeatures").addEventListener("click",loadTectonicFeatureSources);
+  async function runRegionalRecurrenceV24() {
+    const btn=$("runRegionalRecurrence"), status=$("regionalRecurrenceStatus"); btn.disabled=true; btn.textContent="Calculating…"; status.textContent="Calculating regional M5+, M6+, and M7+ historical recurrence summaries…";
+    try {
+      const response=await fetch("/api/global/catalog/regional-recurrence"); const data=await response.json(); if(!response.ok||!data.ok) throw new Error(data.error||"Regional recurrence analysis failed.");
+      const a=data.analysis; status.textContent=`Completed ${new Date(a.generatedAt).toLocaleString()}. ${Number(a.catalogRecords).toLocaleString()} catalog events; exposure ${a.period.exposureYears} years.`;
+      const cells=a.regions.map(r=>`<tr><td style="padding:7px;border-top:1px solid var(--line)"><strong>${escapeHtml(r.name)}</strong><div class="hint">${escapeHtml(r.classification.replaceAll("_"," "))}</div></td>${r.eventCounts.map(x=>`<td style="padding:7px;text-align:center;border-top:1px solid var(--line)">${Number(x.count).toLocaleString()}<div class="hint">${x.annualRate}/yr</div><div class="hint">${escapeHtml(x.status.replaceAll("_"," "))}</div></td>`).join("")}</tr>`).join("");
+      $("regionalRecurrenceTable").innerHTML=`<table style="width:100%;border-collapse:collapse;min-width:800px"><thead><tr><th style="text-align:left;padding:7px">Provisional screening region</th><th>M5+ count / rate</th><th>M6+ count / rate</th><th>M7+ count / rate</th></tr></thead><tbody>${cells}</tbody></table><h3>Illustrative probability of at least one event</h3><p class="hint">Each cell gives the 1-year / 5-year / 10-year Poisson illustration for the corresponding threshold. These are conditional historical-rate calculations, not forecasts.</p><div style="overflow:auto"><table style="width:100%;border-collapse:collapse;min-width:800px"><thead><tr><th style="text-align:left;padding:7px">Region</th><th>M5+</th><th>M6+</th><th>M7+</th></tr></thead><tbody>${a.regions.map(r=>`<tr><td style="padding:7px;border-top:1px solid var(--line)">${escapeHtml(r.name)}</td>${r.eventCounts.map(x=>`<td style="padding:7px;text-align:center;border-top:1px solid var(--line)">${x.windows.map(w=>`${w.windowYears}y: ${(w.probabilityAtLeastOne*100).toFixed(1)}%`).join(" · ")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+      $("regionalRecurrenceNotes").style.display="block"; $("regionalRecurrenceNotes").innerHTML=`<strong>Method:</strong> ${escapeHtml(a.method)}<ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>`;
+    } catch(error) { status.textContent=`${error.message} Make sure the worldwide catalog is completed in this Render session.`; } finally { btn.disabled=false; btn.textContent="Run regional recurrence"; }
+  }
+  $("runRegionalRecurrence").addEventListener("click",runRegionalRecurrenceV24);
 
   async function runCatalogSnapshotReconciliation() {
     const input = $("priorCatalogCsv"); const btn = $("runCatalogReconciliation");
