@@ -1,6 +1,8 @@
 const express = require("express");
 const path = require("path");
-const dns = require("node:dns").promises;
+const dnsModule = require("node:dns");
+dnsModule.setDefaultResultOrder("ipv4first");
+const dns = dnsModule.promises;
 const https = require("node:https");
 
 const app = express();
@@ -1834,7 +1836,7 @@ function httpsProbe(url, family=null, timeoutMs=10000) {
     const finish=result=>{if(settled)return;settled=true;resolve({...result,elapsedMs:Date.now()-started});};
     let parsed;
     try { parsed=new URL(url); } catch(error) { return finish({status:"failed",category:"invalid_url",error:error.message}); }
-    const options={protocol:parsed.protocol,hostname:parsed.hostname,port:parsed.port||443,path:parsed.pathname+parsed.search,method:"GET",headers:{Accept:"application/json,text/html,*/*","User-Agent":"Cyxhunter-Earthquake-Pulse/2.4.4"},...(family?{family}:{}),timeout:timeoutMs};
+    const options={protocol:parsed.protocol,hostname:parsed.hostname,port:parsed.port||443,path:parsed.pathname+parsed.search,method:"GET",headers:{Accept:"application/json,text/html,*/*","User-Agent":"Cyxhunter-Earthquake-Pulse/2.4.5"},...(family?{family}:{}),timeout:timeoutMs};
     const req=https.request(options,res=>{
       res.resume();
       finish({status:"responded",httpStatus:res.statusCode,category:res.statusCode>=200&&res.statusCode<400?"http_success":"http_error",tlsAuthorized:!!res.socket.authorized,tlsProtocol:res.socket.getProtocol?.()||null});
@@ -1868,7 +1870,8 @@ async function runNetworkConnectivityDiagnostics() {
     for(const family of families){familyResults.push({family,...await httpsProbe(probe.url,family,10000)});}
     results.push({...probe,dns:{status:"resolved",addresses:addresses.map(x=>({address:x.address,family:x.family}))},https:{status:familyResults.some(x=>x.status==="responded")?"responded":"failed",familyResults}});
   }
-  return {generatedAt:new Date().toISOString(),method:"DNS lookup followed by direct Node HTTPS requests using available address families; 10-second timeout per family.",probes:results,summary:{responded:results.filter(x=>x.https.status==="responded").length,failed:results.filter(x=>x.https.status==="failed").length},caveat:"A successful homepage or API probe does not guarantee that a particular ArcGIS layer query is available. HTTP responses, including non-2xx statuses, demonstrate that an HTTPS server responded."};
+  return {generatedAt:new Date().toISOString(),method:"DNS lookup followed by direct Node HTTPS requests using available address families; 10-second timeout per family.",
+    outboundResolutionPreference:"IPv4 first (Node DNS default result order). IPv6 probes remain visible in diagnostics; an unavailable IPv6 route is not treated as a service outage.",probes:results,summary:{responded:results.filter(x=>x.https.status==="responded").length,failed:results.filter(x=>x.https.status==="failed").length},caveat:"A successful homepage or API probe does not guarantee that a particular ArcGIS layer query is available. HTTP responses, including non-2xx statuses, demonstrate that an HTTPS server responded."};
 }
 app.get("/api/tectonic/network-diagnostics",async(_req,res)=>{
   try{res.json({ok:true,...await runNetworkConnectivityDiagnostics()});}
@@ -1912,7 +1915,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.4",
+    version: "2.4.5",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2709,6 +2712,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.4.4 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.4.5 running on port ${PORT}`
   );
 });
