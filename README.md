@@ -1,32 +1,40 @@
-# Cyxhunter Earthquake Pulse v1.2
+CYXHUNTER EARTHQUAKE PULSE V2.4.7
 
-Free public earthquake monitoring and descriptive historical seismic analysis for the Philippines, using the USGS FDSN Event Web Service.
+DEPLOYMENT
+1. Download and extract this ZIP.
+2. Replace the files in the GitHub repository with the matching files from this package.
+3. Keep package.json unchanged.
+4. Commit and push to the main branch.
+5. Wait for Render to finish deploying.
+6. Open /api/health and confirm version is 2.4.7.
 
-## Features
-- Live earthquake catalog map and filters.
-- Historical USGS catalog analysis for 1, 5, 10, 20, or 30 years.
-- Monthly event counts, magnitude bands, depth bands, and frequent catalog place labels.
-- Server-side caching to reduce repeated requests.
-- No API key, paid AI API, or paid data subscription required.
+V2.4.7 CHANGES
+- Adds a browser-loaded global tectonic plate-boundary overlay using the HIFLD Next GeoJSON download.
+- The overlay appears on the live earthquake map, timeline map and historical map.
+- Adds controls to load or hide the overlay.
+- Removes the old Render-side ArcGIS network diagnostic workflow from the visible panel.
+- Existing earthquake monitoring, timeline, historical catalog, sequence identification, magnitude-frequency analysis, regional recurrence screening, CSV exports and maps are retained from V2.4.6.
 
-## Run locally
-Requires Node.js 20 or newer.
-```bash
-npm install
-npm start
-```
-Open http://localhost:3000.
+DATA SOURCE AND LIMITATIONS
+- Dataset title: Plate Boundaries; producer: U.S. Geological Survey (USGS); host: HIFLD Next / Public Environmental Data Partners.
+- Published metadata reports 1,175 features, issue date 2024-08-27 and latest source activity 2025-04-08.
+- Dataset page: https://hifld.publicenvirodata.org/collections/hifld/datasets/plate-boundaries/files/plate-boundaries
+- Direct GeoJSON: https://hifld.publicenvirodata.org/storage/hifld/plate-boundaries/plate-boundaries/v1.0.0/geojson/plate-boundaries-geojson.geojson
+- The GeoJSON is downloaded by each visitor's browser. Loading therefore depends on the external host being available and allowing browser cross-origin (CORS) access. If the browser blocks the request, the overlay will not load; all other dashboard functions remain available.
+- Philippine active-fault and trench layers are not included. The V2.4.6 diagnostics showed these official GIS services timing out from Render, and no official replacement dataset has been obtained.
+- Plate-boundary traces are tectonic context only, not active-fault mapping, complete earthquake source-zone polygons, hazard maps, or earthquake predictions.
+- Regional recurrence summaries remain provisional geographic screening areas and are not forecasts.
 
-## Render
-Build command: `npm install`
-Start command: `npm start`
-No environment variables required. Keep Root Directory blank when the repository root contains `server.js`, `package.json`, and `public/`.
+RUNTIME
+- Node.js >=20
+- npm start
+- Express dependency retained; package.json unchanged.
 
-## Data and limitations
-Historical results are queried from the USGS FDSN Event Web Service when requested and cached in server memory for up to one hour. This is not a permanent historical database. Each history query is capped at 20,000 returned events; the interface warns when that limit is reached. The default minimum magnitude is M2.5 to keep long-period queries manageable. Catalog completeness varies by time, location, magnitude, and reporting practices. Place labels are catalog descriptions, not fault zones or risk rankings.
 
-Historical frequency, clusters, and magnitude distributions are descriptive only. They cannot reliably predict the date, time, location, or magnitude of a future earthquake. This is not an official warning system. Follow DOST-PHIVOLCS and local authorities for official information.
-
-## Sources
-- USGS FDSN Event Web Service: https://earthquake.usgs.gov/fdsnws/event/1/
-- DOST-PHIVOLCS: https://www.phivolcs.dost.gov.ph/
+V2.5.0 - Earthquake Sequence & Aftershock Analysis
+- Adds /api/history/aftershock-analysis for retrospective Philippine catalog screening.
+- Adds dashboard controls for period, magnitude threshold, radius, time window and minimum subsequent events.
+- Candidate mainshocks are local-window magnitude maxima; subsequent nearby events are counted as aftershock candidates.
+- Modified Omori n(t)=K/(t+c)^p is fit by grid-search maximum likelihood for sufficiently populated sequences and compared with a constant-rate model using AIC.
+- No parameter confidence intervals are claimed. This is exploratory retrospective analysis, not a forecast or warning.
+- Existing package.json and dependencies remain unchanged.
