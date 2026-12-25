@@ -178,7 +178,7 @@
 
 
   <section class="panel" id="globalCatalogPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.0.0 Worldwide Historical Catalog</h2><div class="hint">Build a 30-year worldwide USGS catalog of M5.0+ earthquakes for the next analysis phase.</div></div><button id="startGlobalCatalog" type="button">Download worldwide M5+ catalog</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Worldwide Historical Catalog</h2><div class="hint">Build a 30-year worldwide USGS catalog of M5.0+ earthquakes for the next analysis phase.</div></div><button id="startGlobalCatalog" type="button">Download worldwide M5+ catalog</button></div>
     <div id="globalCatalogStatus" class="v14-summary" style="margin-top:12px">Not started. Select Download to retrieve the worldwide catalog from USGS. The process runs in the background and may take several minutes.</div>
     <div id="globalCatalogProgress" class="notice" style="display:none;margin:8px 0"></div>
     <div id="globalCatalogStats" class="history-stats"></div>
@@ -189,7 +189,7 @@
 
 
   <section class="panel" id="magnitudeQualityPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.0.0 Magnitude Scale &amp; Catalog Quality Diagnostics</h2><div class="hint">Inspect magnitude-type composition, annual catalog counts, and the limits of the current worldwide M5+ dataset before advanced statistical fitting.</div></div><button id="runMagnitudeQuality" type="button">Run catalog diagnostics</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Magnitude Scale &amp; Catalog Quality Diagnostics</h2><div class="hint">Inspect magnitude-type composition, annual catalog counts, and the limits of the current worldwide M5+ dataset before advanced statistical fitting.</div></div><button id="runMagnitudeQuality" type="button">Run catalog diagnostics</button></div>
     <div id="magnitudeQualityStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run diagnostics.</div>
     <div id="magnitudeQualityStats" class="history-stats"></div>
     <div class="pattern-grid" style="margin-top:12px">
@@ -199,8 +199,17 @@
     <div id="magnitudeQualityNotes" class="notice" style="margin-top:12px;display:none"></div>
   </section>
 
+
+  <section class="panel" id="catalogReconciliationPanel" style="margin-top:14px">
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Catalog Snapshot Reconciliation</h2><div class="hint">Compare a previously downloaded worldwide CSV with the current catalog loaded in this Render session.</div></div><div class="history-controls"><input id="priorCatalogCsv" type="file" accept=".csv,text/csv" aria-label="Choose previous worldwide catalog CSV"><button id="runCatalogReconciliation" type="button">Compare catalog snapshots</button></div></div>
+    <div id="catalogReconciliationStatus" class="hint" style="margin:12px 0">Download the current worldwide catalog, then select an earlier V1.8/V1.9/V2.0 worldwide CSV to compare.</div>
+    <div id="catalogReconciliationStats" class="history-stats"></div>
+    <div id="catalogReconciliationDetails" class="notice" style="display:none;margin-top:12px"></div>
+    <div class="notice" style="margin-top:12px"><strong>Important:</strong> The previous CSV is used only as a comparison snapshot. It does not overwrite the current catalog. Added, removed, or modified records may reflect USGS revisions, moving 30-year query boundaries, or retrieval timing.</div>
+  </section>
+
   <section class="panel" id="regionalAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.0.0 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates, probability of at least one event, and expected event counts for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates, probability of at least one event, and expected event counts for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
     <div id="globalAnalysisStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run this analysis.</div>
     <div id="globalAnalysisStats" class="history-stats"></div>
     <div style="overflow-x:auto;margin-top:12px"><table id="globalRegionTable" style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ probability / expected events</th><th>M6+ probability / expected events</th><th>M7+ probability / expected events</th></tr></thead><tbody><tr><td colspan="6" class="hint" style="padding:10px">No regional analysis loaded.</td></tr></tbody></table></div>
@@ -941,6 +950,29 @@
     finally { btn.disabled = false; btn.textContent = "Run catalog diagnostics"; }
   }
   $("runMagnitudeQuality").addEventListener("click", runMagnitudeQualityDiagnostics);
+
+  async function runCatalogSnapshotReconciliation() {
+    const input = $("priorCatalogCsv"); const btn = $("runCatalogReconciliation");
+    const status = $("catalogReconciliationStatus"); const file = input.files && input.files[0];
+    if (!file) { status.textContent = "Select a previously downloaded worldwide CSV first."; return; }
+    if (file.size > 20 * 1024 * 1024) { status.textContent = "The selected CSV exceeds the 20 MB upload limit."; return; }
+    btn.disabled = true; btn.textContent = "Comparing…"; status.textContent = `Reading ${file.name}…`;
+    try {
+      const csv = await file.text();
+      const response = await fetch("/api/global/catalog/reconcile", { method: "POST", headers: { "Content-Type": "text/csv" }, body: csv });
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Catalog reconciliation failed.");
+      status.textContent = `Comparison completed ${new Date(data.generatedAt).toLocaleString()}. Previous: ${Number(data.previousRecords).toLocaleString()} records; current: ${Number(data.currentRecords).toLocaleString()} records.`;
+      const stats = [["New in current catalog",data.addedCount],["Removed from current catalog",data.removedCount],["Modified records",data.modifiedCount],["Unchanged current records",data.unchangedCount]];
+      $("catalogReconciliationStats").innerHTML = stats.map(([label,value])=>`<div class="history-stat"><span class="label">${escapeHtml(label)}</span><b>${Number(value).toLocaleString()}</b></div>`).join("");
+      const fields = Object.entries(data.changedFieldCounts || {}).map(([k,v])=>`${k}: ${Number(v).toLocaleString()}`).join(" · ") || "No modified fields detected.";
+      const list = (label,items) => `<p><strong>${label}:</strong> ${items.length ? items.map(x=>escapeHtml(typeof x === "string" ? x : `${x.id} (${Object.keys(x.changes).join(", ")})`)).join("; ") : "None"}</p>`;
+      $("catalogReconciliationDetails").style.display = "block";
+      $("catalogReconciliationDetails").innerHTML = `<strong>Changed field counts</strong><p>${escapeHtml(fields)}</p>${list("New event ID sample",data.addedSample || [])}${list("Removed event ID sample",data.removedSample || [])}${list("Modified event ID sample",data.modifiedSample || [])}<p>${escapeHtml(data.note || "")}</p><small>Samples are limited to the first 100 IDs per category. Counts include all compared records.</small>`;
+    } catch (error) { status.textContent = error.message; }
+    finally { btn.disabled = false; btn.textContent = "Compare catalog snapshots"; }
+  }
+  $("runCatalogReconciliation").addEventListener("click", runCatalogSnapshotReconciliation);
 
   function renderGlobalRegionTable() {
     if (!globalRegionalAnalysisData) return;
