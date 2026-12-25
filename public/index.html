@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.5.0</title>
+  <title>Cyxhunter Earthquake Pulse V2.5.1</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -235,12 +235,13 @@
 
 
   <section class="panel" id="aftershockAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.0 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective screening of candidate mainshocks, nearby subsequent events, and exploratory modified Omori decay fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.1 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective screening of candidate mainshocks, nearby subsequent events, and exploratory modified Omori decay fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
     <div class="pattern-grid" style="margin-top:12px">
       <label class="pattern-subpanel">Historical period<br><select id="aftershockYears"><option value="5">5 years</option><option value="10" selected>10 years</option><option value="20">20 years</option><option value="30">30 years</option></select></label>
       <label class="pattern-subpanel">Minimum magnitude<br><select id="aftershockMinMag"><option>3</option><option selected>3.5</option><option>4</option><option>4.5</option><option>5</option></select></label>
       <label class="pattern-subpanel">Search radius<br><select id="aftershockRadius"><option value="25">25 km</option><option value="50" selected>50 km</option><option value="100">100 km</option></select></label>
-      <label class="pattern-subpanel">Time window<br><select id="aftershockWindow"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option></select></label>
+      <label class="pattern-subpanel">Mainshock association window<br><select id="aftershockWindow"><option value="1">1 day</option><option value="3">3 days</option><option value="7" selected>7 days</option><option value="14">14 days</option></select></label>
+      <label class="pattern-subpanel">Model observation period<br><select id="aftershockObservation"><option value="7">7 days</option><option value="14">14 days</option><option value="30" selected>30 days (default)</option><option value="60">60 days</option></select></label>
       <label class="pattern-subpanel">Minimum subsequent events<br><select id="aftershockMinimum"><option value="3">3 events</option><option value="5" selected>5 events</option><option value="10">10 events</option></select></label>
     </div>
     <div id="aftershockStatus" class="hint" style="margin-top:12px">Select Run aftershock analysis to retrieve Philippine historical events from USGS. This may take several seconds.</div>
@@ -1112,7 +1113,7 @@
     status.textContent="Retrieving Philippine historical catalog and screening candidate sequences…";
     $("aftershockStats").innerHTML=""; $("aftershockResults").textContent="Analysis running…";
     try {
-      const q=new URLSearchParams({years:$("aftershockYears").value,minmag:$("aftershockMinMag").value,radiusKm:$("aftershockRadius").value,windowDays:$("aftershockWindow").value,minAftershocks:$("aftershockMinimum").value});
+      const q=new URLSearchParams({years:$("aftershockYears").value,minmag:$("aftershockMinMag").value,radiusKm:$("aftershockRadius").value,windowDays:$("aftershockWindow").value,observationDays:$("aftershockObservation").value,minAftershocks:$("aftershockMinimum").value});
       const response=await fetch(`/api/history/aftershock-analysis?${q}`);
       const data=await response.json();
       if(!response.ok||!data.ok) throw new Error(data.error||"Aftershock analysis failed.");
@@ -1121,10 +1122,13 @@
         ["Candidate sequences",Number(data.candidateSequenceCount).toLocaleString()],
         ["Catalog events",Number(data.returnedEvents).toLocaleString()],
         ["Minimum magnitude",`M${data.minimumMagnitude}+`],
-        ["Screening settings",`${data.radiusKm} km / ${data.windowDays} days`]
+        ["Screening settings",`${data.radiusKm} km / ${data.associationWindowDays} association days`],
+        ["Observation period",`${data.observationDays} days`],
+        ["Fit-ready sequences",`${data.fitReadySequenceCount} / ${data.candidateSequenceCount}`],
+        ["Incomplete follow-up",Number(data.incompleteObservationCount).toLocaleString()]
       ].map(([l,v])=>`<div class="history-stat"><span class="label">${escapeHtml(l)}</span><b>${escapeHtml(v)}</b></div>`).join("");
       if(!data.sequences.length) $("aftershockResults").innerHTML="<p class='hint'>No candidate sequences met the selected screening criteria. Try a longer period, lower magnitude threshold, or wider radius.</p>";
-      else $("aftershockResults").innerHTML=`<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:7px">Candidate mainshock</th><th>Aftershock candidates</th><th>Nearby preceding events</th><th>Omori p</th><th>c (days)</th><th>ΔAIC (Omori vs constant)</th><th>Model screening</th></tr></thead><tbody>${data.sequences.map(s=>{const f=s.fit||{};const statusLabel=f.status==="omori_preferred"?"Omori preferred":f.status==="constant_rate_preferred"?"Constant rate preferred":f.status==="no_clear_model_preference"?"No clear preference":"Insufficient data";return `<tr><td style="padding:7px;border-top:1px solid var(--line)"><b>M${Number(s.mainshock.magnitude).toFixed(1)}</b><br>${escapeHtml(s.mainshock.place)}<br><span class="hint">${new Date(s.mainshock.time).toLocaleString()}</span></td><td style="text-align:center;border-top:1px solid var(--line)">${s.aftershockCandidates}</td><td style="text-align:center;border-top:1px solid var(--line)">${s.precedingNearbyEvents}</td><td style="text-align:center;border-top:1px solid var(--line)">${f.omori?f.omori.p.toFixed(2):"—"}</td><td style="text-align:center;border-top:1px solid var(--line)">${f.omori?f.omori.cDays.toFixed(3):"—"}</td><td style="text-align:center;border-top:1px solid var(--line)">${Number.isFinite(f.deltaAicOmoriVsConstant)?f.deltaAicOmoriVsConstant.toFixed(2):"—"}</td><td style="border-top:1px solid var(--line)">${statusLabel}<br><span class="hint">${escapeHtml(f.reason||f.interpretation||"")}</span></td></tr>`;}).join("")}</tbody></table>`;
+      else $("aftershockResults").innerHTML=`<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:7px">Candidate mainshock</th><th>Aftershock candidates</th><th>Nearby preceding events</th><th>Follow-up</th><th>Omori p</th><th>c (days)</th><th>ΔAIC (Omori vs constant)</th><th>Model screening</th></tr></thead><tbody>${data.sequences.map(s=>{const f=s.fit||{};const statusLabel=f.status==="omori_preferred"?"Omori preferred":f.status==="constant_rate_preferred"?"Constant rate preferred":f.status==="no_clear_model_preference"?"No clear preference":f.status==="incomplete_observation"?"Follow-up incomplete":"Insufficient data";return `<tr><td style="padding:7px;border-top:1px solid var(--line)"><b>M${Number(s.mainshock.magnitude).toFixed(1)}</b><br>${escapeHtml(s.mainshock.place)}<br><span class="hint">${new Date(s.mainshock.time).toLocaleString()}</span></td><td style="text-align:center;border-top:1px solid var(--line)">${s.aftershockCandidates}</td><td style="text-align:center;border-top:1px solid var(--line)">${s.precedingNearbyEvents}</td><td style="text-align:center;border-top:1px solid var(--line)">${s.observationDays} days${s.fullyObserved?"":" (incomplete)"}</td><td style="text-align:center;border-top:1px solid var(--line)">${f.omori?f.omori.p.toFixed(2):"—"}</td><td style="text-align:center;border-top:1px solid var(--line)">${f.omori?f.omori.cDays.toFixed(3):"—"}</td><td style="text-align:center;border-top:1px solid var(--line)">${Number.isFinite(f.deltaAicOmoriVsConstant)?f.deltaAicOmoriVsConstant.toFixed(2):"—"}</td><td style="border-top:1px solid var(--line)">${statusLabel}<br><span class="hint">${escapeHtml(f.reason||f.interpretation||"")}</span></td></tr>`;}).join("")}</tbody></table>`;
       $("aftershockNotes").style.display="block";
       $("aftershockNotes").innerHTML=`<strong>Method</strong><p>${escapeHtml(data.method)}</p><strong>Limitations</strong><ul>${data.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>`;
     } catch(error) { status.textContent=`${error.message} Check that the USGS service is reachable and try again.`; $("aftershockResults").textContent="No results available."; }
