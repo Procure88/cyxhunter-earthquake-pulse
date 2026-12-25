@@ -1,5 +1,6 @@
 const express = require("express");
 const path = require("path");
+const dns = require("node:dns").promises;
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -1726,73 +1727,100 @@ app.post("/api/global/catalog/reconcile", express.text({ type: ["text/csv", "app
 
 
 // ==========================================
-// V2.4.2 TECTONIC SOURCE DIAGNOSTICS + REGIONAL RECURRENCE
-// Official mapped features are context layers, not complete source-zone polygons.
-// ==========================================
+// V2.4.3 TECTONIC CONNECTIVITY DIAGNOSTICS + REGIONAL RECURRENCE
+// Diagnostics distinguish DNS, HTTPS/TLS transport, HTTP, ArcGIS and timeout failures.
 const TECTONIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 let tectonicFeatureCache = null;
-async function fetchArcgisLayerSummary(layerUrl, label, timeoutMs=45000) {
+function classifyNetworkError(error) {
+  const cause = error?.cause || error;
+  const code = cause?.code || error?.code || null;
+  const message = String(cause?.message || error?.message || "Unknown network error");
+  if (error?.name === "AbortError" || code === "UND_ERR_CONNECT_TIMEOUT" || /timed? ?out/i.test(message)) return { category:"timeout", code, message };
+  if (["ENOTFOUND","EAI_AGAIN","ENODATA"].includes(code)) return { category:"dns_failure", code, message };
+  if (["CERT_HAS_EXPIRED","DEPTH_ZERO_SELF_SIGNED_CERT","UNABLE_TO_VERIFY_LEAF_SIGNATURE","ERR_TLS_CERT_ALTNAME_INVALID","ERR_SSL_WRONG_VERSION_NUMBER"].includes(code) || /certificate|tls|ssl/i.test(message)) return { category:"tls_or_certificate_failure", code, message };
+  if (["ECONNREFUSED","ECONNRESET","EHOSTUNREACH","ENETUNREACH","EPIPE"].includes(code)) return { category:"connection_failure", code, message };
+  return { category:"network_or_fetch_failure", code, message };
+}
+async function timedFetchJson(url, timeoutMs=12000) {
+  const started = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const metadataUrl = `${layerUrl}?f=pjson`;
-    const metadataResponse = await fetch(metadataUrl, { headers: { Accept: "application/json" }, signal: controller.signal });
-    if (!metadataResponse.ok) throw new Error(`${label} metadata returned HTTP ${metadataResponse.status}`);
-    const metadata = await metadataResponse.json();
-    if (metadata.error) throw new Error(`${label} metadata error: ${metadata.error.message || "ArcGIS error"}`);
-    const queryUrl = `${layerUrl}/query?where=1%3D1&returnCountOnly=true&f=pjson`;
-    const countResponse = await fetch(queryUrl, { headers: { Accept: "application/json" }, signal: controller.signal });
-    if (!countResponse.ok) throw new Error(`${label} count query returned HTTP ${countResponse.status}`);
-    const countData = await countResponse.json();
-    if (countData.error) throw new Error(`${label} count query error: ${countData.error.message || "ArcGIS error"}`);
-    if (!Number.isFinite(Number(countData.count))) throw new Error(`${label} returned no valid feature count`);
-    return {
-      status: "available", featureCount: Number(countData.count), fetchedAt: new Date().toISOString(),
-      layerName: metadata.name || metadata.mapName || label,
-      geometryType: metadata.geometryType || null,
-      spatialReference: metadata.extent?.spatialReference?.wkid || metadata.extent?.spatialReference?.latestWkid || null,
-      retrievalMode: "ArcGIS layer metadata and feature count; feature geometries are not downloaded"
-    };
+    const response = await fetch(url, { headers:{Accept:"application/json"}, signal:controller.signal });
+    const elapsedMs = Date.now()-started;
+    if (!response.ok) return { ok:false, category:"http_error", httpStatus:response.status, elapsedMs, error:`HTTP ${response.status} ${response.statusText}` };
+    let data;
+    try { data = await response.json(); }
+    catch (error) { return {ok:false,category:"invalid_json",httpStatus:response.status,elapsedMs,error:error.message}; }
+    if (data?.error) return {ok:false,category:"arcgis_error",httpStatus:response.status,elapsedMs,error:data.error.message || JSON.stringify(data.error),arcgisError:data.error};
+    return {ok:true,httpStatus:response.status,elapsedMs,data};
+  } catch (error) {
+    return {ok:false,...classifyNetworkError(error),elapsedMs:Date.now()-started};
   } finally { clearTimeout(timer); }
+}
+async function diagnoseArcgisCandidate(candidate, label) {
+  const host = new URL(candidate.url).hostname;
+  const dnsStarted = Date.now();
+  let dnsResult;
+  try {
+    const addresses = await dns.lookup(host,{all:true,verbatim:true});
+    dnsResult = {status:"resolved",addresses:addresses.map(x=>({address:x.address,family:x.family})),elapsedMs:Date.now()-dnsStarted};
+  } catch(error) {
+    const detail=classifyNetworkError(error);
+    dnsResult={status:"failed",...detail,elapsedMs:Date.now()-dnsStarted};
+    return {url:candidate.url,sourceUrl:candidate.sourceUrl,status:"unavailable",failureStage:"dns",dns:dnsResult,metadata:{status:"not_tested"},featureCountCheck:{status:"not_tested"},error:detail.message};
+  }
+  const metadataUrl=`${candidate.url}?f=pjson`;
+  const metadataCheck=await timedFetchJson(metadataUrl,12000);
+  if (!metadataCheck.ok) return {url:candidate.url,sourceUrl:candidate.sourceUrl,status:"unavailable",failureStage:"metadata_https_or_arcgis",dns:dnsResult,metadata:{status:"failed",...metadataCheck},featureCountCheck:{status:"not_tested"},error:metadataCheck.error||metadataCheck.message};
+  const countUrl=`${candidate.url}/query?where=1%3D1&returnCountOnly=true&f=pjson`;
+  const countCheck=await timedFetchJson(countUrl,12000);
+  if (!countCheck.ok) return {url:candidate.url,sourceUrl:candidate.sourceUrl,status:"partial",failureStage:"feature_count",dns:dnsResult,metadata:{status:"available",httpStatus:metadataCheck.httpStatus,elapsedMs:metadataCheck.elapsedMs,layerName:metadataCheck.data.name||metadataCheck.data.mapName||label,geometryType:metadataCheck.data.geometryType||null,spatialReference:metadataCheck.data.extent?.spatialReference?.latestWkid||metadataCheck.data.extent?.spatialReference?.wkid||null},featureCountCheck:{status:"failed",...countCheck},error:countCheck.error||countCheck.message};
+  if (!Number.isFinite(Number(countCheck.data.count))) return {url:candidate.url,sourceUrl:candidate.sourceUrl,status:"partial",failureStage:"invalid_feature_count",dns:dnsResult,metadata:{status:"available",httpStatus:metadataCheck.httpStatus,elapsedMs:metadataCheck.elapsedMs,layerName:metadataCheck.data.name||label},featureCountCheck:{status:"failed",category:"invalid_response",httpStatus:countCheck.httpStatus,elapsedMs:countCheck.elapsedMs,error:"ArcGIS response did not contain a numeric count"}};
+  return {url:candidate.url,sourceUrl:candidate.sourceUrl,status:"available",dns:dnsResult,metadata:{status:"available",httpStatus:metadataCheck.httpStatus,elapsedMs:metadataCheck.elapsedMs,layerName:metadataCheck.data.name||metadataCheck.data.mapName||label,geometryType:metadataCheck.data.geometryType||null,spatialReference:metadataCheck.data.extent?.spatialReference?.latestWkid||metadataCheck.data.extent?.spatialReference?.wkid||null},featureCountCheck:{status:"available",httpStatus:countCheck.httpStatus,elapsedMs:countCheck.elapsedMs,featureCount:Number(countCheck.data.count)}};
 }
 async function loadTectonicFeatures(force=false) {
   if (!force && tectonicFeatureCache && Date.now()-tectonicFeatureCache.loadedAt < TECTONIC_CACHE_TTL_MS) return tectonicFeatureCache.data;
-  const sources = [
-    { key:"philippineActiveFaults", name:"PHIVOLCS Active Faults (2025 layer)", candidates:[
-      { url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/ActiveFaultGeneric/MapServer/0", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/ActiveFaultGeneric/MapServer" },
-      { url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer/0", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer" }
-    ], scope:"Philippines" },
-    { key:"philippineTrenches", name:"PHIVOLCS Philippine Trenches", candidates:[
-      { url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer/0", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer" }
-    ], scope:"Philippines" },
-    { key:"globalPlateBoundaries", name:"USGS Tectonic Plate Boundaries", candidates:[
-      { url:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer/1", sourceUrl:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer" }
-    ], scope:"Worldwide" }
+  const sources=[
+    {key:"philippineActiveFaults",name:"PHIVOLCS Active Faults (2025 layer)",scope:"Philippines",candidates:[
+      {url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/ActiveFaultGeneric/MapServer/0",sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/ActiveFaultGeneric/MapServer"},
+      {url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer/0",sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer"}]},
+    {key:"philippineTrenches",name:"PHIVOLCS Philippine Trenches",scope:"Philippines",candidates:[
+      {url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer/0",sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer"}]},
+    {key:"globalPlateBoundaries",name:"USGS Tectonic Plate Boundaries",scope:"Worldwide",candidates:[
+      {url:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer/1",sourceUrl:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer"}]}
   ];
-  const results = await Promise.all(sources.map(async source => {
-    let lastError = "No source endpoint configured";
+  const results=await Promise.all(sources.map(async source=>{
+    const candidateResults=[];
     for (const candidate of source.candidates) {
-      try {
-        const data = await fetchArcgisLayerSummary(candidate.url, source.name);
-        return { key:source.key, name:source.name, url:candidate.url, sourceUrl:candidate.sourceUrl, scope:source.scope, ...data };
-      } catch (error) {
-        lastError = error.name === "AbortError" ? "Request timed out after 45 seconds" : error.message;
-      }
+      const result=await diagnoseArcgisCandidate(candidate,source.name);
+      candidateResults.push(result);
+      if (result.status==="available") break;
     }
-    return { key:source.key, name:source.name, url:source.candidates[0].url, sourceUrl:source.candidates[0].sourceUrl, scope:source.scope,
-      status:"unavailable", featureCount:null, error:lastError };
+    const selected=candidateResults.find(x=>x.status==="available")||candidateResults[candidateResults.length-1];
+    return {key:source.key,name:source.name,scope:source.scope,status:selected.status==="available"?"available":"unavailable",url:selected.url,sourceUrl:selected.sourceUrl,
+      featureCount:selected.featureCountCheck?.featureCount??null,dns:selected.dns,metadata:selected.metadata,featureCountCheck:selected.featureCountCheck,
+      failureStage:selected.failureStage||null,error:selected.error||null,candidatesTested:candidateResults.length,candidateResults};
   }));
-  const data = { generatedAt:new Date().toISOString(), sources:results,
-    summary:{available:results.filter(x=>x.status==="available").length, unavailable:results.filter(x=>x.status!=="available").length},
-    retrievalNote:"Availability is verified by reading ArcGIS layer metadata and querying the feature count. Geometries are not downloaded by this diagnostic endpoint.",
-    caveat:"Faults, trenches and plate-boundary traces are tectonic context features. They are not interchangeable with complete, validated earthquake source-zone polygons." };
-  tectonicFeatureCache = { loadedAt:Date.now(), data };
-  return data;
+  const data={generatedAt:new Date().toISOString(),sources:results,summary:{available:results.filter(x=>x.status==="available").length,unavailable:results.filter(x=>x.status!=="available").length},
+    diagnosticMethod:"DNS lookup, HTTPS JSON metadata request, and separate ArcGIS feature-count request. Each HTTP stage has a 12-second timeout. TLS and low-level network codes are reported when exposed by Node fetch.",
+    retrievalNote:"This endpoint checks metadata and feature counts only. It does not download feature geometries or add tectonic features to the map.",
+    caveat:"Faults, trenches and plate-boundary traces are tectonic context features. They are not interchangeable with complete, validated earthquake source-zone polygons."};
+  tectonicFeatureCache={loadedAt:Date.now(),data}; return data;
 }
-app.get("/api/tectonic/features", async (req,res) => {
+app.get("/api/tectonic/features",async(req,res)=>{
   try { const data=await loadTectonicFeatures(req.query.refresh==="1"); res.json({ok:true,...data}); }
-  catch(error) { res.status(502).json({ok:false,error:error.message||"Tectonic feature retrieval failed."}); }
+  catch(error) { res.status(502).json({ok:false,error:error.message||"Tectonic feature diagnostics failed."}); }
 });
+app.get("/api/tectonic/features/diagnostic.csv",async(req,res)=>{
+  try {
+    const data=await loadTectonicFeatures(req.query.refresh==="1");
+    const rows=[["key","name","scope","status","url","featureCount","failureStage","error","dnsStatus","metadataStatus","featureCountStatus"],...data.sources.map(s=>[s.key,s.name,s.scope,s.status,s.url,s.featureCount??"",s.failureStage??"",s.error??"",s.dns?.status??"",s.metadata?.status??"",s.featureCountCheck?.status??""])];
+    const csv=rows.map(row=>row.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(",")).join("\n");
+    res.setHeader("Content-Type","text/csv; charset=utf-8");res.setHeader("Content-Disposition","attachment; filename=tectonic-source-diagnostic-v2.4.3.csv");res.send(csv);
+  } catch(error) {res.status(502).json({ok:false,error:error.message||"Unable to export diagnostics."});}
+});
+
 function poissonRecurrenceSummary(count, exposureYears, threshold) {
   const years=Math.max(Number(exposureYears)||0,0.01), rate=count/years;
   const z=1.96, denom=1+z*z/Math.max(count,1);
@@ -1830,7 +1858,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.2",
+    version: "2.4.3",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1858,6 +1886,7 @@ app.get("/api/health", (_req, res) => {
       "Explicit warning that event-level bootstrap intervals do not preserve earthquake-sequence dependence",
       "Space-time block bootstrap and magnitude-threshold sensitivity analysis",
       "PHIVOLCS active-fault and trench context layers with source availability reporting",
+      "DNS, HTTPS, TLS/network, HTTP and ArcGIS-stage tectonic source diagnostics with CSV export",
       "USGS global tectonic plate-boundary context layer",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations"
     ]
