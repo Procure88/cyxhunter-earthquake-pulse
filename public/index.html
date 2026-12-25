@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.0.0</title>
+  <title>Cyxhunter Earthquake Pulse V2.2.0</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -199,6 +199,25 @@
     <div id="magnitudeQualityNotes" class="notice" style="margin-top:12px;display:none"></div>
   </section>
 
+
+
+  <section class="panel" id="magnitudeFrequencyPanel" style="margin-top:14px">
+    <div class="history-head">
+      <div><h2 style="margin:0 0 5px">V2.2.0 Magnitude-Frequency &amp; b-Value Analysis</h2>
+      <div class="hint">Exploratory Gutenberg–Richter analysis using reported moment-magnitude-family records from the worldwide M5+ catalog.</div></div>
+      <button id="runMagnitudeFrequency" type="button">Run magnitude-frequency analysis</button>
+    </div>
+    <div id="magnitudeFrequencyStatus" class="hint" style="margin-top:10px">Download the worldwide catalog first, then run this analysis.</div>
+    <div id="magnitudeFrequencyStats" class="history-stats" style="margin-top:12px"></div>
+    <div style="overflow:auto;margin-top:12px">
+      <h3>Worldwide cumulative magnitude counts</h3>
+      <div id="magnitudeFrequencyCumulative" class="hint">No analysis loaded.</div>
+      <h3 style="margin-top:16px">Provisional regional b-value screening</h3>
+      <div id="magnitudeFrequencyRegions" class="hint">No analysis loaded.</div>
+    </div>
+    <div id="magnitudeFrequencyNotes" class="notice" style="margin-top:12px;display:none"></div>
+    <div class="hint" style="margin-top:10px">Scientific note: M5.0 is the download threshold, not an estimated magnitude of completeness (Mc). b-values are conditional estimates and must not be interpreted as earthquake forecasts.</div>
+  </section>
 
   <section class="panel" id="catalogReconciliationPanel" style="margin-top:14px">
     <div class="history-head"><div><h2 style="margin:0 0 5px">V2.1.0 Catalog Snapshot Reconciliation</h2><div class="hint">Compare a previously downloaded worldwide CSV with the current catalog loaded in this Render session.</div></div><div class="history-controls"><input id="priorCatalogCsv" type="file" accept=".csv,text/csv" aria-label="Choose previous worldwide catalog CSV"><button id="runCatalogReconciliation" type="button">Compare catalog snapshots</button></div></div>
@@ -950,6 +969,36 @@
     finally { btn.disabled = false; btn.textContent = "Run catalog diagnostics"; }
   }
   $("runMagnitudeQuality").addEventListener("click", runMagnitudeQualityDiagnostics);
+
+  
+  async function runMagnitudeFrequencyAnalysis() {
+    const btn = $("runMagnitudeFrequency");
+    const status = $("magnitudeFrequencyStatus");
+    btn.disabled = true; btn.textContent = "Analyzing…";
+    status.textContent = "Fitting conditional Mw-family magnitude-frequency statistics and bootstrap intervals…";
+    try {
+      const response = await fetch("/api/global/catalog/magnitude-frequency");
+      const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Magnitude-frequency analysis failed.");
+      const a = data.analysis;
+      const overall = a.overall;
+      status.textContent = `Analysis completed ${new Date(a.generatedAt).toLocaleString()}. ${Number(a.totalValidRecords).toLocaleString()} valid M5+ records; ${Number(a.mwFamilyRecords).toLocaleString()} Mw-family records.`;
+      const bText = overall.status === "conditional_estimate" ? overall.bValue.toFixed(3) : "Insufficient";
+      const ciText = overall.bootstrap95 ? `${overall.bootstrap95[0].toFixed(3)}–${overall.bootstrap95[1].toFixed(3)}` : "—";
+      $("magnitudeFrequencyStats").innerHTML = [
+        ["Valid worldwide M5+ records",Number(a.totalValidRecords).toLocaleString()],
+        ["Mw-family records",`${Number(a.mwFamilyRecords).toLocaleString()} (${a.mwFamilySharePercent}%)`],
+        ["Conditional overall b-value",bText],
+        ["Bootstrap 95% interval",ciText]
+      ].map(([label,value])=>`<div class="history-stat"><span class="label">${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`).join("");
+      $("magnitudeFrequencyCumulative").innerHTML = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:7px">Threshold</th><th>All reported scales</th><th>Mw family</th></tr></thead><tbody>${a.cumulative.map(r=>`<tr><td style="padding:6px;border-top:1px solid var(--line)">M${r.threshold}+</td><td style="text-align:center;border-top:1px solid var(--line)">${Number(r.allReportedScales).toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--line)">${Number(r.mwFamily).toLocaleString()}</td></tr>`).join("")}</tbody></table>`;
+      $("magnitudeFrequencyRegions").innerHTML = `<table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:7px">Provisional region</th><th>Mw-family events</th><th>b-value</th><th>Bootstrap 95% interval</th><th>Status</th></tr></thead><tbody>${a.regions.map(r=>`<tr><td style="padding:6px;border-top:1px solid var(--line)">${escapeHtml(r.name)}</td><td style="text-align:center;border-top:1px solid var(--line)">${Number(r.eventCount).toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.bValue===undefined?"—":r.bValue.toFixed(3)}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.bootstrap95?r.bootstrap95.map(v=>v.toFixed(3)).join("–"):"—"}</td><td style="text-align:center;border-top:1px solid var(--line)">${escapeHtml(r.status==="conditional_estimate"?"Conditional estimate":"Insufficient sample")}</td></tr>`).join("")}</tbody></table><p class="hint">Regional values require at least 30 Mw-family records. Unassigned is a residual group, not a source zone.</p>`;
+      $("magnitudeFrequencyNotes").style.display = "block";
+      $("magnitudeFrequencyNotes").innerHTML = `<strong>Interpretation</strong><p>${escapeHtml(a.interpretation)}</p><p><strong>Completeness:</strong> ${escapeHtml(a.completeness.note)}</p><ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>`;
+    } catch (error) { status.textContent = `${error.message} Make sure the worldwide catalog download is completed in this Render session.`; }
+    finally { btn.disabled = false; btn.textContent = "Run magnitude-frequency analysis"; }
+  }
+  $("runMagnitudeFrequency").addEventListener("click", runMagnitudeFrequencyAnalysis);
 
   async function runCatalogSnapshotReconciliation() {
     const input = $("priorCatalogCsv"); const btn = $("runCatalogReconciliation");
