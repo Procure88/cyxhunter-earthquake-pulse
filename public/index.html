@@ -234,7 +234,7 @@
 
 
   <section class="panel" id="regionalRecurrenceV24Panel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.3 Tectonic Connectivity Diagnostics &amp; Regional Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Run network diagnostics</button><a class="button" href="/api/tectonic/features/diagnostic.csv?refresh=1" style="display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none">Download diagnostic CSV</a><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.4 Tectonic Connectivity Diagnostics &amp; Regional Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Run network diagnostics</button><button id="runOutboundDiagnostics" type="button">Test general HTTPS connectivity</button><a class="button" href="/api/tectonic/features/diagnostic.csv?refresh=1" style="display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none">Download diagnostic CSV</a><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
     <div id="tectonicFeatureStatus" class="hint" style="margin:12px 0">Check the availability of PHIVOLCS and USGS tectonic context services.</div>
     <div id="tectonicFeatureSources" class="pattern-grid"></div>
     <div id="regionalRecurrenceStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run regional recurrence screening.</div>
@@ -1159,6 +1159,16 @@
   load();
   window.addEventListener("resize", () => map.invalidateSize());
   setInterval(load, 5 * 60 * 1000);
+
+async function runOutboundNetworkDiagnostics(){
+ const button=document.getElementById("runOutboundDiagnostics");
+ if(button){button.disabled=true;button.textContent="Testing HTTPS...";}
+ try{const response=await fetch("/api/tectonic/network-diagnostics");const data=await response.json();
+ let panel=document.getElementById("outboundNetworkResults");if(!panel){panel=document.createElement("pre");panel.id="outboundNetworkResults";panel.style.cssText="white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;margin-top:10px";const anchor=document.getElementById("runOutboundDiagnostics");anchor?.parentElement?.parentElement?.appendChild(panel);}
+ panel.textContent=JSON.stringify(data,null,2);
+ }catch(error){alert("Network diagnostic failed: "+error.message);}finally{if(button){button.disabled=false;button.textContent="Test general HTTPS connectivity";}}
+}
+document.getElementById("runOutboundDiagnostics")?.addEventListener("click",runOutboundNetworkDiagnostics);
 </script>
 </body>
 </html>
