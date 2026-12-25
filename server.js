@@ -1878,6 +1878,74 @@ app.get("/api/tectonic/network-diagnostics",async(_req,res)=>{
   catch(error){res.status(502).json({ok:false,error:error.message||"Network diagnostics failed."});}
 });
 
+
+// ==========================================
+// V2.4.6 PINNED-IPv4 ARCGIS STAGE DIAGNOSTICS
+// Separates host reachability, REST service metadata, layer metadata and query.
+// Requests connect to a resolved IPv4 address while preserving Host and TLS SNI.
+function httpsPinnedJsonProbe(url, ip, timeoutMs=6500, maxBytes=1024*1024) {
+  return new Promise(resolve => {
+    const started=Date.now(); let settled=false; let body=''; let tooLarge=false;
+    const finish=result=>{if(settled)return;settled=true;resolve({...result,elapsedMs:Date.now()-started,connectedAddress:ip});};
+    let parsed; try{parsed=new URL(url);}catch(error){return finish({status:'failed',category:'invalid_url',error:error.message});}
+    const options={protocol:'https:',hostname:ip,port:parsed.port||443,path:parsed.pathname+parsed.search,method:'GET',servername:parsed.hostname,
+      headers:{Host:parsed.host,Accept:'application/json,text/html,*/*','User-Agent':'Cyxhunter-Earthquake-Pulse/2.4.6','Connection':'close'},agent:false,timeout:timeoutMs};
+    const req=https.request(options,res=>{
+      res.on('data',chunk=>{if(body.length<maxBytes)body+=chunk.toString('utf8');else tooLarge=true;});
+      res.on('end',()=>{
+        const statusCode=res.statusCode||0; let json=null; let parseError=null;
+        const trimmed=body.trim();
+        if(trimmed.startsWith('{')||trimmed.startsWith('[')){try{json=JSON.parse(trimmed);}catch(error){parseError=error.message;}}
+        const arcgisError=json?.error||null;
+        finish({status:'responded',httpStatus:statusCode,httpCategory:statusCode>=200&&statusCode<400?'http_success':'http_error',tlsAuthorized:!!res.socket.authorized,tlsAuthorizationError:res.socket.authorizationError||null,tlsProtocol:res.socket.getProtocol?.()||null,
+          contentType:res.headers['content-type']||null,bodyBytes:Buffer.byteLength(body),bodyTruncated:tooLarge,jsonParsed:!!json,arcgisError:arcgisError?{code:arcgisError.code||null,message:arcgisError.message||JSON.stringify(arcgisError)}:null,parseError});
+      });
+    });
+    req.on('timeout',()=>req.destroy(Object.assign(new Error(`Pinned IPv4 HTTPS request timed out after ${timeoutMs}ms`),{code:'ETIMEDOUT'})));
+    req.on('error',error=>{const code=error.code||null;let category='network_or_tls_failure';
+      if(code==='ETIMEDOUT')category='timeout';else if(code&&/CERT|SSL|TLS/.test(code)||/certificate|tls|ssl/i.test(error.message))category='tls_or_certificate_failure';
+      else if(['ECONNREFUSED','ECONNRESET','EHOSTUNREACH','ENETUNREACH','EPIPE'].includes(code))category='connection_failure';
+      finish({status:'failed',category,code,error:error.message});});
+    req.end();
+  });
+}
+async function runPinnedArcgisDiagnostics(){
+  const sources=[
+    {key:'phivolcs_active_faults',name:'PHIVOLCS Active Faults',service:'https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer',layer:0},
+    {key:'phivolcs_trenches',name:'PHIVOLCS Trenches',service:'https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer',layer:0},
+    {key:'usgs_plate_boundaries',name:'USGS Plate Boundaries',service:'https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer',layer:1}
+  ];
+  const results=await Promise.all(sources.map(async source=>{
+    const host=new URL(source.service).hostname; let addresses=[];
+    try{addresses=await dns.lookup(host,{all:true,verbatim:true});}catch(error){return {key:source.key,name:source.name,host,dns:{status:'failed',code:error.code||null,error:error.message},addressesTested:[],tests:[]};}
+    const ipv4=[...new Set(addresses.filter(a=>a.family===4).map(a=>a.address))].slice(0,2);
+    if(!ipv4.length)return {key:source.key,name:source.name,host,dns:{status:'resolved',addresses:addresses.map(a=>({address:a.address,family:a.family}))},addressesTested:[],tests:[],status:'no_ipv4_address'};
+    const tests=[];
+    const paths=[
+      {stage:'host_root',url:`https://${host}/`},
+      {stage:'arcgis_service_root',url:source.service},
+      {stage:'service_metadata',url:`${source.service}?f=pjson`},
+      {stage:'layer_metadata',url:`${source.service}/${source.layer}?f=pjson`},
+      {stage:'feature_count_query',url:`${source.service}/${source.layer}/query?where=1%3D1&returnCountOnly=true&f=pjson`}
+    ];
+    for(const ip of ipv4){
+      const addressTests=await Promise.all(paths.map(async p=>({stage:p.stage,url:p.url,...await httpsPinnedJsonProbe(p.url,ip)})));
+      tests.push({address:ip,stages:addressTests});
+    }
+    const successes=tests.flatMap(a=>a.stages).filter(t=>t.status==='responded');
+    const arcgis=tests.flatMap(a=>a.stages).filter(t=>['service_metadata','layer_metadata','feature_count_query'].includes(t.stage));
+    return {key:source.key,name:source.name,host,dns:{status:'resolved',addresses:addresses.map(a=>({address:a.address,family:a.family}))},addressesTested:ipv4,
+      status:arcgis.some(t=>t.status==='responded'&&t.httpStatus>=200&&t.httpStatus<400&&!t.arcgisError)?'arcgis_responded':successes.length?'host_responded_arcgis_unconfirmed':'unreachable',tests};
+  }));
+  return {generatedAt:new Date().toISOString(),method:'DNS lookup followed by direct HTTPS connections pinned to up to two resolved IPv4 addresses. Original hostname is retained for HTTP Host and TLS SNI. Tests separate host root, ArcGIS service root, service metadata, layer metadata and feature-count query. Each request has a 6.5-second timeout.',sources:results,
+    summary:{sources:results.length,arcgisResponded:results.filter(x=>x.status==='arcgis_responded').length,hostRespondedArcgisUnconfirmed:results.filter(x=>x.status==='host_responded_arcgis_unconfirmed').length,unreachable:results.filter(x=>x.status==='unreachable'||x.status==='no_ipv4_address').length},
+    limitations:['A host response is not proof that ArcGIS REST works.','An ArcGIS HTTP response may still contain an ArcGIS JSON error; inspect arcgisError and stage.','Only up to two IPv4 addresses per host are tested; IPv6 is intentionally excluded from this diagnostic.','This endpoint diagnoses access only; it does not download or publish tectonic geometries.','A successful fault, trench or plate-boundary trace is context data, not a complete validated earthquake source-zone model.']};
+}
+app.get('/api/tectonic/pinned-arcgis-diagnostics',async(_req,res)=>{
+  try{res.json({ok:true,...await runPinnedArcgisDiagnostics()});}
+  catch(error){res.status(502).json({ok:false,error:error.message||'Pinned IPv4 ArcGIS diagnostics failed.'});}
+});
+
 function poissonRecurrenceSummary(count, exposureYears, threshold) {
   const years=Math.max(Number(exposureYears)||0,0.01), rate=count/years;
   const z=1.96, denom=1+z*z/Math.max(count,1);
@@ -1915,7 +1983,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.5",
+    version: "2.4.6",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1945,6 +2013,7 @@ app.get("/api/health", (_req, res) => {
       "PHIVOLCS active-fault and trench context layers with source availability reporting",
       "DNS, HTTPS, TLS/network, HTTP and ArcGIS-stage tectonic source diagnostics with CSV export",
       "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
+      "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
       "USGS global tectonic plate-boundary context layer",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations"
     ]
