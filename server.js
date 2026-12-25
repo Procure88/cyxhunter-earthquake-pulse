@@ -1,4 +1,3 @@
-// V2.0.0 backend deployment verification
 const express = require("express");
 const path = require("path");
 
@@ -1441,6 +1440,88 @@ app.get("/api/global/analysis", (_req, res) => {
 });
 
 // ==========================================
+// V2.1.0 CATALOG SNAPSHOT RECONCILIATION
+// Compares a user-supplied prior CSV snapshot with the current in-memory USGS catalog.
+// The uploaded snapshot is read for this request only and never replaces current data.
+// ==========================================
+function parseCsvRecords(text) {
+  const rows = []; let row = []; let field = ""; let quoted = false;
+  const input = String(text || "").replace(/^\uFEFF/, "");
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (quoted) {
+      if (ch === '"' && input[i + 1] === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(field); field = ""; }
+    else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ""; }
+    else if (ch !== '\r') field += ch;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  if (!rows.length) throw new Error("The uploaded CSV is empty.");
+  const headers = rows.shift().map(h => h.trim());
+  const required = ["USGS Event ID", "Date and Time UTC", "Magnitude", "Magnitude Type", "Latitude", "Longitude", "Depth km", "Place", "Event Type"];
+  const index = Object.fromEntries(required.map(h => [h, headers.indexOf(h)]));
+  const missing = required.filter(h => index[h] < 0);
+  if (missing.length) throw new Error(`CSV is missing required columns: ${missing.join(", ")}`);
+  const records = new Map();
+  for (const values of rows) {
+    const id = String(values[index["USGS Event ID"]] || "").trim();
+    if (!id) continue;
+    const get = h => String(values[index[h]] ?? "").trim();
+    const record = {
+      time: get("Date and Time UTC"), magnitude: get("Magnitude"), magnitudeType: get("Magnitude Type").toLowerCase(),
+      latitude: get("Latitude"), longitude: get("Longitude"), depth: get("Depth km"), place: get("Place"), eventType: get("Event Type")
+    };
+    records.set(id, record);
+  }
+  return records;
+}
+function normalizedComparable(value) {
+  const n = Number(value);
+  return value !== "" && Number.isFinite(n) ? String(Number(n.toFixed(5))) : String(value || "").trim();
+}
+app.post("/api/global/catalog/reconcile", express.text({ type: ["text/csv", "application/csv"], limit: "20mb" }), (req, res) => {
+  if (!globalCatalogJob || globalCatalogJob.status !== "completed" || !Array.isArray(globalCatalogJob.features)) {
+    return res.status(409).json({ ok: false, error: "Download the current worldwide catalog in this Render session before reconciliation." });
+  }
+  try {
+    const prior = parseCsvRecords(req.body);
+    const current = new Map();
+    for (const f of globalCatalogJob.features) {
+      if (!f?.id) continue;
+      const p = f.properties || {}; const c = f.geometry?.coordinates || [];
+      current.set(String(f.id), {
+        time: Number.isFinite(Number(p.time)) ? new Date(Number(p.time)).toISOString() : "",
+        magnitude: p.mag ?? "", magnitudeType: String(p.magType || "").toLowerCase(),
+        latitude: c[1] ?? "", longitude: c[0] ?? "", depth: c[2] ?? "", place: p.place || "", eventType: p.type || ""
+      });
+    }
+    const added = [], removed = [], modified = [];
+    const fields = ["time", "magnitude", "magnitudeType", "latitude", "longitude", "depth", "place", "eventType"];
+    for (const [id, now] of current) {
+      if (!prior.has(id)) { added.push(id); continue; }
+      const before = prior.get(id); const changes = {};
+      for (const field of fields) {
+        const a = field === "time" || field === "place" || field === "eventType" || field === "magnitudeType" ? String(before[field] || "").trim() : normalizedComparable(before[field]);
+        const b = field === "time" || field === "place" || field === "eventType" || field === "magnitudeType" ? String(now[field] || "").trim() : normalizedComparable(now[field]);
+        if (a !== b) changes[field] = { previous: before[field], current: now[field] };
+      }
+      if (Object.keys(changes).length) modified.push({ id, changes });
+    }
+    for (const id of prior.keys()) if (!current.has(id)) removed.push(id);
+    const countByField = {};
+    for (const item of modified) for (const field of Object.keys(item.changes)) countByField[field] = (countByField[field] || 0) + 1;
+    res.json({ ok: true, generatedAt: new Date().toISOString(), previousRecords: prior.size, currentRecords: current.size,
+      addedCount: added.length, removedCount: removed.length, modifiedCount: modified.length,
+      unchangedCount: Math.max(0, current.size - added.length - modified.length), changedFieldCounts: countByField,
+      addedSample: added.slice(0, 100), removedSample: removed.slice(0, 100), modifiedSample: modified.slice(0, 100),
+      note: "Comparison is between the uploaded prior CSV snapshot and the current USGS catalog loaded in this server session. Differences may reflect catalog revisions, query-window changes, or retrieval timing; they do not by themselves identify why a record changed." });
+  } catch (error) { res.status(400).json({ ok: false, error: error.message || "Unable to reconcile the uploaded CSV." }); }
+});
+
+// ==========================================
 // API: HEALTH CHECK
 // ==========================================
 
@@ -1448,7 +1529,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.0.0",
+    version: "2.1.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1468,7 +1549,8 @@ app.get("/api/health", (_req, res) => {
       "Poisson baseline probability illustrations with approximate rate intervals",
       "Expected event counts alongside probability of at least one event",
       "Unassigned events separated from named provisional screening regions",
-      "Magnitude-type distribution and catalog-quality diagnostics (M5+ dataset; no unsupported completeness claim)"
+      "Magnitude-type distribution and catalog-quality diagnostics (M5+ dataset; no unsupported completeness claim)",
+      "Prior-versus-current worldwide catalog reconciliation by USGS event ID"
     ]
   });
 });
@@ -2234,6 +2316,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.0.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.1.0 running on port ${PORT}`
   );
 });
