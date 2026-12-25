@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse</title>
+  <title>Cyxhunter Earthquake Pulse V2.0.0</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -178,7 +178,7 @@
 
 
   <section class="panel" id="globalCatalogPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V1.8.0 Worldwide Historical Catalog</h2><div class="hint">Build a 30-year worldwide USGS catalog of M5.0+ earthquakes for the next analysis phase.</div></div><button id="startGlobalCatalog" type="button">Download worldwide M5+ catalog</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.0.0 Worldwide Historical Catalog</h2><div class="hint">Build a 30-year worldwide USGS catalog of M5.0+ earthquakes for the next analysis phase.</div></div><button id="startGlobalCatalog" type="button">Download worldwide M5+ catalog</button></div>
     <div id="globalCatalogStatus" class="v14-summary" style="margin-top:12px">Not started. Select Download to retrieve the worldwide catalog from USGS. The process runs in the background and may take several minutes.</div>
     <div id="globalCatalogProgress" class="notice" style="display:none;margin:8px 0"></div>
     <div id="globalCatalogStats" class="history-stats"></div>
@@ -188,8 +188,19 @@
   </section>
 
 
+  <section class="panel" id="magnitudeQualityPanel" style="margin-top:14px">
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.0.0 Magnitude Scale &amp; Catalog Quality Diagnostics</h2><div class="hint">Inspect magnitude-type composition, annual catalog counts, and the limits of the current worldwide M5+ dataset before advanced statistical fitting.</div></div><button id="runMagnitudeQuality" type="button">Run catalog diagnostics</button></div>
+    <div id="magnitudeQualityStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run diagnostics.</div>
+    <div id="magnitudeQualityStats" class="history-stats"></div>
+    <div class="pattern-grid" style="margin-top:12px">
+      <div class="pattern-subpanel"><h3>Magnitude-type distribution</h3><div id="magnitudeTypeTable" class="hint">No diagnostics loaded.</div></div>
+      <div class="pattern-subpanel"><h3>Annual catalog coverage</h3><div id="magnitudeAnnualTable" class="hint">No diagnostics loaded.</div></div>
+    </div>
+    <div id="magnitudeQualityNotes" class="notice" style="margin-top:12px;display:none"></div>
+  </section>
+
   <section class="panel" id="regionalAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V1.9.1 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates, probability of at least one event, and expected event counts for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.0.0 Provisional Regional Probability Screening</h2><div class="hint">Historical M5+, M6+, and M7+ rates, probability of at least one event, and expected event counts for 7 days, 30 days, 1 year, and 10 years.</div></div><div class="history-controls"><select id="globalAnalysisWindow" aria-label="Probability time window"><option value="7">7 days</option><option value="30" selected>30 days</option><option value="365">1 year</option><option value="3652.425">10 years</option></select><button id="runGlobalAnalysis" type="button">Run regional analysis</button></div></div>
     <div id="globalAnalysisStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run this analysis.</div>
     <div id="globalAnalysisStats" class="history-stats"></div>
     <div style="overflow-x:auto;margin-top:12px"><table id="globalRegionTable" style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:9px">Provisional region</th><th>M5+ events</th><th>M5+ / year</th><th>M5+ probability / expected events</th><th>M6+ probability / expected events</th><th>M7+ probability / expected events</th></tr></thead><tbody><tr><td colspan="6" class="hint" style="padding:10px">No regional analysis loaded.</td></tr></tbody></table></div>
@@ -905,6 +916,31 @@
   $("exportGlobalCatalog").addEventListener("click", () => { window.location.href = "/api/global/catalog/export.csv"; });
   refreshGlobalCatalogStatus().catch(() => {});
 
+
+  async function runMagnitudeQualityDiagnostics() {
+    const btn = $("runMagnitudeQuality"); const status = $("magnitudeQualityStatus");
+    btn.disabled = true; btn.textContent = "Analyzing…";
+    status.textContent = "Inspecting magnitude scales, annual counts, and catalog limitations…";
+    try {
+      const response = await fetch("/api/global/catalog/quality"); const data = await response.json();
+      if (!response.ok || !data.ok) throw new Error(data.error || "Catalog diagnostics failed.");
+      const a = data.analysis;
+      status.textContent = `Diagnostics completed ${new Date(a.generatedAt).toLocaleString()}. Catalog span: ${a.firstYear}–${a.lastYear}; ${Number(a.totalValidEvents).toLocaleString()} valid records.`;
+      $("magnitudeQualityStats").innerHTML = [
+        ["Valid M5+ records", Number(a.totalValidEvents).toLocaleString()],
+        ["Mw-family records", `${Number(a.momentMagnitudeFamily.count).toLocaleString()} (${a.momentMagnitudeFamily.sharePercent}%)`],
+        ["Other / non-Mw scales", `${Number(a.otherOrNonMomentScales.count).toLocaleString()} (${a.otherOrNonMomentScales.sharePercent}%)`],
+        ["Duplicate event IDs", Number(a.diagnostics.duplicateIds).toLocaleString()]
+      ].map(([label,value]) => `<div class="history-stat"><span class="label">${escapeHtml(label)}</span><b>${escapeHtml(value)}</b></div>`).join("");
+      $("magnitudeTypeTable").innerHTML = `<div style="max-height:300px;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:6px">Magnitude type</th><th>Records</th><th>Share</th></tr></thead><tbody>${a.magnitudeTypes.map(r=>`<tr><td style="padding:5px;border-top:1px solid var(--line)">${escapeHtml(r.type)}</td><td style="text-align:right;border-top:1px solid var(--line)">${Number(r.count).toLocaleString()}</td><td style="text-align:right;border-top:1px solid var(--line)">${r.sharePercent.toFixed(2)}%</td></tr>`).join("")}</tbody></table></div>`;
+      const annual = a.annualCounts.slice(-15);
+      $("magnitudeAnnualTable").innerHTML = `<div style="max-height:300px;overflow:auto"><table style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left;padding:6px">Year</th><th>Total</th><th>Mw family</th><th>Other scales</th></tr></thead><tbody>${annual.map(r=>`<tr><td style="padding:5px;border-top:1px solid var(--line)">${r.year}</td><td style="text-align:right;border-top:1px solid var(--line)">${Number(r.total).toLocaleString()}</td><td style="text-align:right;border-top:1px solid var(--line)">${Number(r.momentFamily).toLocaleString()}</td><td style="text-align:right;border-top:1px solid var(--line)">${Number(r.otherScales).toLocaleString()}</td></tr>`).join("")}</tbody></table></div><div class="hint">Showing the latest 15 annual buckets.</div>`;
+      $("magnitudeQualityNotes").style.display = "block";
+      $("magnitudeQualityNotes").innerHTML = `<strong>Interpretation and limitations</strong><p>${escapeHtml(a.interpretation)}</p><ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul><p><strong>Reported magnitude thresholds:</strong> ${a.reportedMagnitudeThresholds.map(x=>`M${x.magnitude}+ ${Number(x.count).toLocaleString()}`).join(" · ")}</p>`;
+    } catch (error) { status.textContent = `${error.message} Confirm the worldwide catalog is completed in this Render session.`; }
+    finally { btn.disabled = false; btn.textContent = "Run catalog diagnostics"; }
+  }
+  $("runMagnitudeQuality").addEventListener("click", runMagnitudeQualityDiagnostics);
 
   function renderGlobalRegionTable() {
     if (!globalRegionalAnalysisData) return;
