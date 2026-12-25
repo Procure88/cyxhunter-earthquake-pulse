@@ -1724,6 +1724,79 @@ app.post("/api/global/catalog/reconcile", express.text({ type: ["text/csv", "app
   } catch (error) { res.status(400).json({ ok: false, error: error.message || "Unable to reconcile the uploaded CSV." }); }
 });
 
+
+// ==========================================
+// V2.4.0 TECTONIC CONTEXT + REGIONAL RECURRENCE
+// Official mapped features are context layers, not complete source-zone polygons.
+// ==========================================
+const TECTONIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+let tectonicFeatureCache = null;
+async function fetchArcgisLayerGeoJson(layerUrl, label) {
+  const url = `${layerUrl}/query?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson&resultRecordCount=1000`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 18000);
+  try {
+    const response = await fetch(url, { headers: { Accept: "application/geo+json, application/json" }, signal: controller.signal });
+    if (!response.ok) throw new Error(`${label} service returned HTTP ${response.status}`);
+    const data = await response.json();
+    if (!data || !Array.isArray(data.features)) throw new Error(`${label} service did not return GeoJSON features`);
+    return { status: "available", featureCount: data.features.length, features: data.features, fetchedAt: new Date().toISOString() };
+  } finally { clearTimeout(timer); }
+}
+async function loadTectonicFeatures(force=false) {
+  if (!force && tectonicFeatureCache && Date.now()-tectonicFeatureCache.loadedAt < TECTONIC_CACHE_TTL_MS) return tectonicFeatureCache.data;
+  const sources = [
+    { key:"philippineActiveFaults", name:"PHIVOLCS Active Faults", url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer/0", scope:"Philippines", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer" },
+    { key:"philippineTrenches", name:"PHIVOLCS Philippine Trenches", url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer/0", scope:"Philippines", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer" },
+    { key:"globalPlateBoundaries", name:"USGS Tectonic Plate Boundaries", url:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer/1", scope:"Worldwide", sourceUrl:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer" }
+  ];
+  const results = await Promise.all(sources.map(async source => {
+    try {
+      const data = await fetchArcgisLayerGeoJson(source.url, source.name);
+      return { ...source, status:data.status, featureCount:data.featureCount, fetchedAt:data.fetchedAt, features:data.features };
+    } catch (error) {
+      return { ...source, status:"unavailable", featureCount:null, error:error.name === "AbortError" ? "Request timed out" : error.message };
+    }
+  }));
+  const data = { generatedAt:new Date().toISOString(), sources:results.map(({features,...r})=>r),
+    summary:{available:results.filter(x=>x.status==="available").length, unavailable:results.filter(x=>x.status!=="available").length},
+    caveat:"Faults, trenches and plate-boundary traces are tectonic context features. They are not interchangeable with complete, validated earthquake source-zone polygons." };
+  tectonicFeatureCache = { loadedAt:Date.now(), data };
+  return data;
+}
+app.get("/api/tectonic/features", async (req,res) => {
+  try { const data=await loadTectonicFeatures(req.query.refresh==="1"); res.json({ok:true,...data}); }
+  catch(error) { res.status(502).json({ok:false,error:error.message||"Tectonic feature retrieval failed."}); }
+});
+function poissonRecurrenceSummary(count, exposureYears, threshold) {
+  const years=Math.max(Number(exposureYears)||0,0.01), rate=count/years;
+  const z=1.96, denom=1+z*z/Math.max(count,1);
+  const center=(rate+z*z/(2*years))/denom;
+  const half=z*Math.sqrt((rate/years)+(z*z/(4*years*years)))/denom;
+  const low=Math.max(0,center-half), high=center+half;
+  const windows=[1,5,10].map(windowYears=>({windowYears,expectedEvents:Number((rate*windowYears).toFixed(3)),probabilityAtLeastOne:Number((1-Math.exp(-rate*windowYears)).toFixed(4)),approxProbability95:[Number((1-Math.exp(-low*windowYears)).toFixed(4)),Number((1-Math.exp(-high*windowYears)).toFixed(4))]}));
+  return {threshold,count,exposureYears:Number(years.toFixed(2)),annualRate:Number(rate.toFixed(4)),approxAnnualRate95:[Number(low.toFixed(4)),Number(high.toFixed(4))],windows,status:count>=20?"screening_estimate":count>0?"low_sample_caution":"no_events_observed"};
+}
+function buildRegionalRecurrenceV24(features) {
+  const valid=(features||[]).filter(f=>Number.isFinite(Number(f.properties?.mag)) && Number.isFinite(Number(f.properties?.time)) && Array.isArray(f.geometry?.coordinates) && Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])));
+  const times=valid.map(f=>Number(f.properties.time));
+  const exposureYears=valid.length ? (Math.max(...times)-Math.min(...times))/(365.2425*86400000) : GLOBAL_CATALOG_YEARS;
+  const thresholds=[5,6,7];
+  const regions=[...PROVISIONAL_SEISMIC_REGIONS.map(r=>r.name),"Other / unassigned"];
+  const results=regions.map(name=>{
+    const rows=valid.filter(f=>classifyProvisionalRegion(f)===name);
+    return {name,classification:name==="Other / unassigned"?"residual_unassigned_group":"provisional_rectangular_screening_region",eventCounts:thresholds.map(threshold=>poissonRecurrenceSummary(rows.filter(f=>Number(f.properties.mag)>=threshold).length,exposureYears,threshold))};
+  }).sort((a,b)=>(b.eventCounts[0]?.count||0)-(a.eventCounts[0]?.count||0));
+  return {generatedAt:new Date().toISOString(),source:"USGS FDSN Event Web Service",catalogRecords:valid.length,period:{start:new Date(Math.min(...times)).toISOString(),end:new Date(Math.max(...times)).toISOString(),exposureYears:Number(exposureYears.toFixed(2))},regions:results,
+    method:"Historical rate = observed threshold count divided by the catalog's elapsed exposure period. Poisson probability = 1 - exp(-rate × window). Rate intervals use an approximate normal/Wald-style interval and are illustrative only.",
+    limitations:["These are provisional rectangular screening regions, not official tectonic source zones.","The M5+ catalog truncation does not establish regional magnitude completeness.","Poisson calculations assume a stationary rate and independent events; earthquake clustering violates this assumption.","Approximate intervals do not include catalog revisions, magnitude-scale uncertainty, completeness, fault slip rates, or source-zone model uncertainty.","A zero count means no qualifying events were present in this catalog and region during the selected period; it does not mean zero hazard.","These summaries are historical recurrence illustrations, not forecasts or official hazard assessments."]};
+}
+app.get("/api/global/catalog/regional-recurrence", (_req,res)=>{
+  if(!globalCatalogJob || globalCatalogJob.status!=="completed" || !Array.isArray(globalCatalogJob.features)) return res.status(409).json({ok:false,error:"Complete the worldwide M5+ catalog download in this Render session first."});
+  try { res.json({ok:true,analysis:buildRegionalRecurrenceV24(globalCatalogJob.features)}); }
+  catch(error) { res.status(500).json({ok:false,error:error.message||"Regional recurrence analysis failed."}); }
+});
+
 // ==========================================
 // API: HEALTH CHECK
 // ==========================================
@@ -1732,7 +1805,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.3.0",
+    version: "2.4.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1758,7 +1831,10 @@ app.get("/api/health", (_req, res) => {
       "Regional Gutenberg-Richter b-value screening with explicit completeness limitations",
       "Open-ended M8.0+ magnitude bin and automatic magnitude-bin reconciliation",
       "Explicit warning that event-level bootstrap intervals do not preserve earthquake-sequence dependence",
-      "Space-time block bootstrap and magnitude-threshold sensitivity analysis"
+      "Space-time block bootstrap and magnitude-threshold sensitivity analysis",
+      "PHIVOLCS active-fault and trench context layers with source availability reporting",
+      "USGS global tectonic plate-boundary context layer",
+      "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations"
     ]
   });
 });
