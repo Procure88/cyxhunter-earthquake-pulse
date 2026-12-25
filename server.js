@@ -1983,7 +1983,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.5.1",
+    version: "2.5.2",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2015,7 +2015,7 @@ app.get("/api/health", (_req, res) => {
       "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
       "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations",
-      "V2.5.1 candidate aftershock screening with separate association and 7/14/30/60-day follow-up windows, complete-observation checks and Omori-versus-constant-rate AIC comparison"
+      "V2.5.2 exclusive candidate-sequence event assignment, unique-event accounting, expanded coarse-to-fine Omori parameter search and boundary-limited fit warnings"
     ]
   });
 });
@@ -2331,8 +2331,8 @@ app.get("/api/history/sequences", async (req, res) => {
 
 
 // ==========================================
-// V2.5.1 EXPLORATORY AFTERSHOCK SEQUENCE SCREENING
-// Candidate-mainshock association window is separate from model follow-up.
+// V2.5.2 EXPLORATORY AFTERSHOCK SEQUENCE SCREENING
+// Exclusive event assignment and expanded, boundary-checked Omori search.
 // Retrospective screening only; not an operational forecast.
 // ==========================================
 function fitOmoriAftershockTimes(timesDays, observationDays) {
@@ -2347,57 +2347,109 @@ function fitOmoriAftershockTimes(timesDays, observationDays) {
   const integral = (p,c,duration) => Math.abs(p-1)<1e-9 ? Math.log((duration+c)/c) : (Math.pow(duration+c,1-p)-Math.pow(c,1-p))/(1-p);
   const constantRate = n/T;
   const llConstant = n*Math.log(constantRate)-n;
+  const evaluate = (p,c) => {
+    const I=integral(p,c,T);
+    if (!(I>0) || !Number.isFinite(I)) return null;
+    const K=n/I;
+    const ll=n*Math.log(K)-p*sumLog(c)-K*I;
+    return Number.isFinite(ll)?{p,c,K,logLikelihood:ll}:null;
+  };
+  // Broad coarse search, then a local fine search around the best point.
+  const pMin=0.2,pMax=3.0,cMin=0.001,cMax=30;
   let best=null;
-  for (let p=0.5;p<=2.0001;p+=0.05) {
-    for (let ci=0;ci<=100;ci++) {
-      const c=Math.exp(Math.log(0.01)+(Math.log(10)-Math.log(0.01))*ci/100);
-      const I=integral(p,c,T);
-      if (!(I>0) || !Number.isFinite(I)) continue;
-      const K=n/I;
-      const ll=n*Math.log(K)-p*sumLog(c)-K*I;
-      if (!best || ll>best.logLikelihood) best={p:Number(p.toFixed(2)),c,K,logLikelihood:ll};
-    }
+  for(let pi=0;pi<=28;pi++) for(let ci=0;ci<=120;ci++) {
+    const p=pMin+pi*0.1;
+    const c=Math.exp(Math.log(cMin)+(Math.log(cMax)-Math.log(cMin))*ci/120);
+    const candidate=evaluate(p,c);
+    if(candidate&&(!best||candidate.logLikelihood>best.logLikelihood)) best=candidate;
   }
-  if (!best) return {status:"insufficient_data",eventCount:n,observationDays:T,reason:"The model fit could not find a valid parameter combination."};
+  if(!best) return {status:"insufficient_data",eventCount:n,observationDays:T,reason:"The model fit could not find a valid parameter combination."};
+  const coarse={...best};
+  const pLow=Math.max(pMin,coarse.p-0.12),pHigh=Math.min(pMax,coarse.p+0.12);
+  const logLow=Math.max(Math.log(cMin),Math.log(coarse.c)-0.6),logHigh=Math.min(Math.log(cMax),Math.log(coarse.c)+0.6);
+  for(let pi=0;pi<=48;pi++) for(let ci=0;ci<=60;ci++) {
+    const p=pLow+(pHigh-pLow)*pi/48;
+    const c=Math.exp(logLow+(logHigh-logLow)*ci/60);
+    const candidate=evaluate(p,c);
+    if(candidate&&candidate.logLikelihood>best.logLikelihood) best=candidate;
+  }
+  const pBoundary=best.p<=pMin+1e-8||best.p>=pMax-1e-8;
+  const cBoundary=best.c<=cMin*(1+1e-6)||best.c>=cMax*(1-1e-6);
+  const boundaryLimited=pBoundary||cBoundary;
   const aicOmori=2*3-2*best.logLikelihood;
   const aicConstant=2*1-2*llConstant;
   const deltaAic=aicConstant-aicOmori;
+  const preference=deltaAic>=6?"omori_preferred":deltaAic<=-6?"constant_rate_preferred":"no_clear_model_preference";
   return {
-    status:deltaAic>=6?"omori_preferred":deltaAic<=-6?"constant_rate_preferred":"no_clear_model_preference",
+    status:boundaryLimited?"boundary_limited":preference,
+    modelPreference:preference,
+    boundaryLimited,
+    boundaryFlags:{p:pBoundary,c:cBoundary},
+    parameterSearch:{pRange:[pMin,pMax],cDaysRange:[cMin,cMax],method:"coarse-to-fine grid maximum likelihood"},
     eventCount:n, observationDays:T, eventSpanDays:Number(span.toFixed(3)),
-    omori:{K:Number(best.K.toFixed(4)),cDays:Number(best.c.toFixed(4)),p:Number(best.p.toFixed(2)),aic:Number(aicOmori.toFixed(2))},
+    omori:{K:Number(best.K.toFixed(4)),cDays:Number(best.c.toFixed(5)),p:Number(best.p.toFixed(3)),aic:Number(aicOmori.toFixed(2))},
     constantRate:{eventsPerDay:Number(constantRate.toFixed(4)),aic:Number(aicConstant.toFixed(2))},
     deltaAicOmoriVsConstant:Number(deltaAic.toFixed(2)),
-    interpretation:deltaAic>=6?"The modified Omori model fits this selected event-time series better than a constant-rate model by the stated AIC screening threshold; this is not proof of a physical aftershock process.":deltaAic<=-6?"The constant-rate model is preferred over the modified Omori model for this selected event-time series.":"The available event-time series does not clearly distinguish the modified Omori model from a constant-rate model."
+    reason:boundaryLimited?"The best-fit parameter reached a search boundary; treat the Omori parameters and model preference as unstable.":null,
+    interpretation:boundaryLimited?"The best grid fit is boundary-limited. No reliable model preference should be inferred from this screening result.":deltaAic>=6?"The modified Omori model fits this selected event-time series better than a constant-rate model by the stated AIC screening threshold; this is not proof of a physical aftershock process.":deltaAic<=-6?"The constant-rate model is preferred over the modified Omori model for this selected event-time series.":"The available event-time series does not clearly distinguish the modified Omori model from a constant-rate model."
   };
 }
 
 function buildAftershockCandidates(features, radiusKm, associationWindowDays, observationDays, minAftershocks, analysisTime=Date.now()) {
   const valid=features.map(f=>{const c=getCoordinates(f),time=Number(f.properties?.time),mag=getMagnitude(f);return c&&Number.isFinite(time)&&mag!==null&&f.id?{feature:f,...c,time,mag}:null;}).filter(Boolean).sort((a,b)=>b.mag-a.mag);
   const byTime=[...valid].sort((a,b)=>a.time-b.time);
-  const assignedForMainshock=new Set(), results=[];
+  const suppressedMainshockIds=new Set(), candidateMains=[];
   const associationMs=associationWindowDays*86400000, observationMs=observationDays*86400000;
-  for (const main of valid) {
-    if (assignedForMainshock.has(main.feature.id)) continue;
-    const association=byTime.filter(e=>e.feature.id!==main.feature.id && Math.abs(e.time-main.time)<=associationMs && haversineKm(main.lat,main.lon,e.lat,e.lon)<=radiusKm);
-    if (association.some(e=>e.mag>main.mag)) continue;
-    const after=byTime.filter(e=>e.time>main.time && e.time<=main.time+observationMs && haversineKm(main.lat,main.lon,e.lat,e.lon)<=radiusKm).sort((a,b)=>a.time-b.time);
+  // Select local magnitude maxima as candidate mainshocks using the existing association rule.
+  for(const main of valid) {
+    if(suppressedMainshockIds.has(main.feature.id)) continue;
+    const association=byTime.filter(e=>e.feature.id!==main.feature.id&&Math.abs(e.time-main.time)<=associationMs&&haversineKm(main.lat,main.lon,e.lat,e.lon)<=radiusKm);
+    if(association.some(e=>e.mag>main.mag)) continue;
+    [main,...association].forEach(e=>suppressedMainshockIds.add(e.feature.id));
+    candidateMains.push({main,association});
+  }
+  // Reserve candidate-mainshock events; each remaining earthquake can be assigned once.
+  const candidateMainIds=new Set(candidateMains.map(x=>x.main.feature.id));
+  const assignedEventIds=new Set(candidateMainIds);
+  const assignments=candidateMains.map(x=>({...x,after:[]}));
+  for(const event of byTime) {
+    if(assignedEventIds.has(event.feature.id)) continue;
+    const eligible=[];
+    for(let i=0;i<assignments.length;i++) {
+      const main=assignments[i].main;
+      const elapsed=(event.time-main.time)/86400000;
+      if(elapsed<=0||elapsed>observationDays) continue;
+      const distance=haversineKm(main.lat,main.lon,event.lat,event.lon);
+      if(distance>radiusKm) continue;
+      // Deterministic nearest normalized space-time candidate; tie-break by stronger mainshock.
+      const score=(distance/radiusKm)+(elapsed/observationDays);
+      eligible.push({i,score,mag:main.mag,time:main.time});
+    }
+    if(!eligible.length) continue;
+    eligible.sort((a,b)=>a.score-b.score||b.mag-a.mag||b.time-a.time);
+    assignments[eligible[0].i].after.push(event);
+    assignedEventIds.add(event.feature.id);
+  }
+  const results=[];
+  for(const item of assignments) {
+    const {main,association,after}=item;
     if(after.length<minAftershocks) continue;
-    // Suppress duplicate local mainshock candidates only inside the association window.
-    [main,...association].forEach(e=>assignedForMainshock.add(e.feature.id));
+    after.sort((a,b)=>a.time-b.time);
     const fullyObserved=main.time+observationMs<=analysisTime;
     const times=after.map(e=>(e.time-main.time)/86400000);
     const fit=fullyObserved?fitOmoriAftershockTimes(times,observationDays):{status:"incomplete_observation",eventCount:times.length,observationDays,reason:`This candidate has not yet completed the selected ${observationDays}-day follow-up. Re-run after the observation period has elapsed.`};
     results.push({
       mainshock:{id:main.feature.id,magnitude:main.mag,magnitudeType:main.feature.properties?.magType||null,time:new Date(main.time).toISOString(),place:main.feature.properties?.place||"Unknown",latitude:main.lat,longitude:main.lon,depthKm:main.depth},
       precedingNearbyEvents:association.filter(e=>e.time<main.time).length,
-      aftershockCandidates:after.length,
-      firstCandidateTime:after.length?new Date(after[0].time).toISOString():null,
-      lastCandidateTime:after.length?new Date(after[after.length-1].time).toISOString():null,
+      aftershockCandidates:after.length,uniqueAssignedAftershockEvents:after.length,
+      firstCandidateTime:new Date(after[0].time).toISOString(),lastCandidateTime:new Date(after[after.length-1].time).toISOString(),
       radiusKm,associationWindowDays,observationDays,fullyObserved,fit
     });
   }
-  return results.sort((a,b)=>b.aftershockCandidates-a.aftershockCandidates).slice(0,50);
+  results.sort((a,b)=>b.aftershockCandidates-a.aftershockCandidates);
+  const returned=results.slice(0,50);
+  const uniqueAssignedAftershockEvents=returned.reduce((sum,s)=>sum+s.uniqueAssignedAftershockEvents,0);
+  return {sequences:returned,totalCandidateSequenceCount:results.length,returnedSequenceCount:returned.length,uniqueAssignedAftershockEvents,overlappingCandidateAssignments:0,exclusiveAssignment:true};
 }
 
 app.get("/api/history/aftershock-analysis", async (req,res)=>{
@@ -2408,22 +2460,25 @@ app.get("/api/history/aftershock-analysis", async (req,res)=>{
     const associationWindowDays=validSequenceDays(req.query.windowDays);
     const observationDays=[7,14,30,60].includes(Number(req.query.observationDays))?Number(req.query.observationDays):30;
     const minAftershocks=[3,5,10].includes(Number(req.query.minAftershocks))?Number(req.query.minAftershocks):5;
-    const key=`aftershock-screen-v251:${years}:${minmag}:${radiusKm}:${associationWindowDays}:${observationDays}:${minAftershocks}`;
+    const key=`aftershock-screen-v252:${years}:${minmag}:${radiusKm}:${associationWindowDays}:${observationDays}:${minAftershocks}`;
     const cached=getCached(key);
     if(cached) return res.json({...cached,cached:true});
     const end=new Date(),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-years);
     const result=await fetchCatalog({start,end,minmag,region:"philippines",limit:20000,timeoutMs:60000});
-    const sequences=buildAftershockCandidates(result.data.features,radiusKm,associationWindowDays,observationDays,minAftershocks,end.getTime());
-    const fitReady=sequences.filter(s=>["omori_preferred","constant_rate_preferred","no_clear_model_preference"].includes(s.fit.status)).length;
+    const built=buildAftershockCandidates(result.data.features,radiusKm,associationWindowDays,observationDays,minAftershocks,end.getTime());
+    const sequences=built.sequences;
+    const fitReady=sequences.filter(s=>["omori_preferred","constant_rate_preferred","no_clear_model_preference","boundary_limited"].includes(s.fit.status)).length;
     const incomplete=sequences.filter(s=>s.fit.status==="incomplete_observation").length;
-    const payload={ok:true,source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,radiusKm,associationWindowDays,observationDays,minimumAftershocks:minAftershocks,candidateSequenceCount:sequences.length,fitReadySequenceCount:fitReady,incompleteObservationCount:incomplete,sequences,
-      method:`Retrospective screening: candidate mainshocks are local magnitude maxima within ${associationWindowDays} days before/after and ${radiusKm} km. Subsequent nearby events are collected through a separate ${observationDays}-day follow-up. Only candidates with a complete follow-up are eligible for an exploratory modified Omori rate n(t)=K/(t+c)^p versus constant-rate Poisson comparison using AIC. Both models use the same fixed observation interval.`,
+    const boundaryLimited=sequences.filter(s=>s.fit.boundaryLimited).length;
+    const payload={ok:true,source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,radiusKm,associationWindowDays,observationDays,minimumAftershocks:minAftershocks,candidateSequenceCount:built.totalCandidateSequenceCount,returnedSequenceCount:built.returnedSequenceCount,uniqueAssignedAftershockEvents:built.uniqueAssignedAftershockEvents,overlappingCandidateAssignments:built.overlappingCandidateAssignments,exclusiveAssignment:built.exclusiveAssignment,fitReadySequenceCount:fitReady,incompleteObservationCount:incomplete,boundaryLimitedFitCount:boundaryLimited,sequences,
+      method:`Retrospective screening: candidate mainshocks are local magnitude maxima within ${associationWindowDays} days before/after and ${radiusKm} km. Subsequent events within ${observationDays} days and ${radiusKm} km are assigned exclusively to one eligible candidate using the smallest normalized space-time score (distance/radius + elapsed time/follow-up); candidate-mainshock events are reserved and are not reassigned as aftershocks. Only complete follow-ups are eligible for exploratory modified Omori rate n(t)=K/(t+c)^p versus constant-rate Poisson comparison using AIC.`,
       limitations:[
         "These are algorithmically selected candidate sequences, not verified foreshock-mainshock-aftershock classifications; the largest event in a local association window is selected as the candidate mainshock.",
-        "The association window, radius, magnitude threshold and follow-up duration are analyst-selected. Different settings change sequence membership and model results.",
-        "The follow-up duration is separate from the association window. Candidate aftershock groups can overlap in time and space; the screening suppresses duplicate nearby mainshock candidates only within the association window.",
+        "Each catalog event is assigned to at most one displayed candidate sequence. Exclusive assignment is a transparent screening rule, not proof that the selected sequence is the physically correct parent sequence.",
+        "Candidate sequence counts are reported separately from the top 50 returned rows. Unique assigned aftershock events are counted across the returned rows only; overlapping candidate assignments among those rows are zero by construction.",
+        "The association window, radius, magnitude threshold, follow-up duration and assignment score are analyst-selected. Different settings or assignment rules change sequence membership and model results.",
         "A complete follow-up means the selected number of days has elapsed in the retrieved catalog; it does not guarantee catalog completeness or uniform detection.",
-        "Omori and constant-rate fits are exploratory comparisons, not validated operational models. No parameter confidence intervals are reported; AIC preference is not proof of a physical aftershock process.",
+        "Omori and constant-rate fits are exploratory comparisons, not validated operational models. Parameter confidence intervals are not reported. Boundary-limited fits are flagged and should not be interpreted as stable model estimates; AIC preference is not proof of a physical aftershock process.",
         "Event detection thresholds, catalog completeness, magnitude types, location uncertainty and catalog revisions affect results. USGS FDSN records may be capped at 20,000 events.",
         "This analysis does not predict future earthquake times, locations or magnitudes and is not an earthquake warning."
       ]};
@@ -2887,6 +2942,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.5.1 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.5.2 running on port ${PORT}`
   );
 });
