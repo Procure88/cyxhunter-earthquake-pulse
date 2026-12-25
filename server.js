@@ -1305,7 +1305,7 @@ app.get("/api/global/catalog/quality", (_req, res) => {
 
 
 // ==========================================
-// V2.2.1 CONDITIONAL MAGNITUDE-FREQUENCY ANALYSIS + BIN RECONCILIATION
+// V2.3.0 CONDITIONAL MAGNITUDE-FREQUENCY ANALYSIS + BIN RECONCILIATION
 // Uses only reported Mw-family events from the M5+ catalog.
 // The M5 threshold is a selection threshold, NOT an estimated Mc.
 // ==========================================
@@ -1413,6 +1413,97 @@ app.get("/api/global/catalog/magnitude-frequency", (_req,res)=>{
     return res.status(409).json({ok:false,error:"Complete the worldwide M5+ catalog download in this Render session first."});
   try { res.json({ok:true,analysis:buildMagnitudeFrequencyAnalysis(globalCatalogJob.features)}); }
   catch(error) { res.status(500).json({ok:false,error:error.message||"Magnitude-frequency analysis failed."}); }
+});
+
+
+// ==========================================
+// V2.3.0 SPACE-TIME BLOCK BOOTSTRAP + SENSITIVITY ANALYSIS
+// Exploratory uncertainty analysis; not a forecast.
+// Blocks preserve local event groups within coarse spatial/temporal tiles.
+// ==========================================
+function percentile(sorted, q) {
+  if (!sorted.length) return null;
+  return sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(q * (sorted.length - 1))))];
+}
+function calculateSpaceTimeBlockBootstrap(features, options = {}) {
+  const minMagnitude = Number(options.minMagnitude || 5);
+  const blockDays = Number(options.blockDays || 30);
+  const spatialCellDegrees = Number(options.spatialCellDegrees || 5);
+  const replicates = 400;
+  const rows = (features || []).filter(f => isMomentMagnitudeType(f.properties?.magType) &&
+    Number.isFinite(Number(f.properties?.mag)) && Number(f.properties.mag) >= minMagnitude &&
+    Number.isFinite(Number(f.properties?.time)) && Array.isArray(f.geometry?.coordinates) &&
+    Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])));
+  if (rows.length < 30) return { status:"insufficient_sample", sampleSize:rows.length, minimumRequired:30 };
+  const start = Math.min(...rows.map(f=>Number(f.properties.time)));
+  const blocks = new Map();
+  for (const f of rows) {
+    const lon = Number(f.geometry.coordinates[0]), lat = Number(f.geometry.coordinates[1]);
+    const t = Math.floor((Number(f.properties.time)-start)/(blockDays*86400000));
+    const x = Math.floor((lon+180)/spatialCellDegrees);
+    const y = Math.floor((lat+90)/spatialCellDegrees);
+    const key = `${t}|${x}|${y}`;
+    if (!blocks.has(key)) blocks.set(key, []);
+    blocks.get(key).push(Number(f.properties.mag));
+  }
+  const blockArrays = [...blocks.values()];
+  const blockCount = blockArrays.length;
+  let seed = (rows.length * 2246822519 + blockCount * 3266489917) >>> 0;
+  const random = () => { seed = (1664525 * seed + 1013904223) >>> 0; return seed / 4294967296; };
+  const estimates = [];
+  for (let r=0; r<replicates; r++) {
+    const sample=[];
+    for (let j=0; j<blockCount; j++) {
+      const block=blockArrays[Math.floor(random()*blockCount)];
+      sample.push(...block);
+    }
+    if (sample.length < 30) continue;
+    const mean=average(sample);
+    const denom=mean-(minMagnitude-0.05);
+    if (denom>0) estimates.push(Math.LOG10E/denom);
+  }
+  estimates.sort((a,b)=>a-b);
+  const observed=calculateBValue(rows.map(f=>Number(f.properties.mag)),minMagnitude,0.1);
+  return {
+    status: estimates.length >= 100 ? "conditional_block_bootstrap" : "insufficient_bootstrap_replicates",
+    sampleSize: rows.length, blockCount, blockDays, spatialCellDegrees,
+    replicateCount: estimates.length,
+    bValue: observed.bValue,
+    bootstrap95: estimates.length ? [Number(percentile(estimates,0.025).toFixed(3)),Number(percentile(estimates,0.975).toFixed(3))] : null,
+    method: "Space-time tile bootstrap: resamples 30-day by 5-degree latitude/longitude tiles with replacement; all events within each selected tile are retained together.",
+    caveat: "Tiles are a coarse dependence-preserving approximation, not physically identified earthquake sequences. Results depend on block dimensions and are not a validated hazard forecast."
+  };
+}
+function buildSequenceAwareAnalysis(features) {
+  const thresholds=[5,5.5,6];
+  const sensitivity=thresholds.map(minMagnitude=>{
+    const subset=(features||[]).filter(f=>isMomentMagnitudeType(f.properties?.magType) &&
+      Number.isFinite(Number(f.properties?.mag)) && Number(f.properties.mag)>=minMagnitude);
+    const iid=calculateBValue(subset.map(f=>Number(f.properties.mag)),minMagnitude,0.1);
+    const block=calculateSpaceTimeBlockBootstrap(subset,{minMagnitude,blockDays:30,spatialCellDegrees:5});
+    return {minimumMagnitude:minMagnitude,sampleSize:subset.length,eventLevel:{bValue:iid.bValue,bootstrap95:iid.bootstrap95},spaceTimeBlock:block};
+  });
+  return {
+    generatedAt:new Date().toISOString(),
+    source:"USGS FDSN Event Web Service",
+    status:"exploratory_sensitivity_analysis",
+    primary:calculateSpaceTimeBlockBootstrap(features,{minMagnitude:5,blockDays:30,spatialCellDegrees:5}),
+    sensitivity,
+    interpretation:"The space-time block interval resamples coarse geographic-temporal tiles rather than individual earthquakes. It is a dependence-aware sensitivity check, not a definitive sequence model.",
+    limitations:[
+      "A 30-day by 5-degree tile is a coarse statistical block, not a verified aftershock sequence or tectonic source zone.",
+      "Results depend on block duration and spatial cell size; the sensitivity table only samples selected magnitude thresholds.",
+      "The catalog is truncated at reported M5.0, so magnitude completeness is not established.",
+      "The intervals do not account for all catalog, magnitude-scale, model, or source-zone uncertainties.",
+      "No output predicts the date, time, epicenter, or magnitude of the next earthquake."
+    ]
+  };
+}
+app.get("/api/global/catalog/sequence-aware", (_req,res)=>{
+  if(!globalCatalogJob || globalCatalogJob.status!=="completed" || !Array.isArray(globalCatalogJob.features))
+    return res.status(409).json({ok:false,error:"Complete the worldwide M5+ catalog download in this Render session first."});
+  try { res.json({ok:true,analysis:buildSequenceAwareAnalysis(globalCatalogJob.features)}); }
+  catch(error) { res.status(500).json({ok:false,error:error.message||"Sequence-aware analysis failed."}); }
 });
 
 // ==========================================
@@ -1641,7 +1732,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.2.1",
+    version: "2.3.0",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1666,7 +1757,8 @@ app.get("/api/health", (_req, res) => {
       "Conditional Mw-family magnitude-frequency analysis with bootstrap intervals",
       "Regional Gutenberg-Richter b-value screening with explicit completeness limitations",
       "Open-ended M8.0+ magnitude bin and automatic magnitude-bin reconciliation",
-      "Explicit warning that event-level bootstrap intervals do not preserve earthquake-sequence dependence"
+      "Explicit warning that event-level bootstrap intervals do not preserve earthquake-sequence dependence",
+      "Space-time block bootstrap and magnitude-threshold sensitivity analysis"
     ]
   });
 });
@@ -2432,6 +2524,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.2.1 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.3.0 running on port ${PORT}`
   );
 });
