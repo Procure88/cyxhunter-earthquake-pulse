@@ -234,9 +234,9 @@
 
 
   <section class="panel" id="regionalRecurrenceV24Panel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.5 Tectonic Connectivity Diagnostics &amp; Regional Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Run network diagnostics</button><button id="runOutboundDiagnostics" type="button">Test general HTTPS connectivity</button><a class="button" href="/api/tectonic/features/diagnostic.csv?refresh=1" style="display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none">Download diagnostic CSV</a><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.6 Tectonic Connectivity Diagnostics &amp; Regional Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Run network diagnostics</button><button id="runOutboundDiagnostics" type="button">Test general HTTPS connectivity</button><button id="runPinnedArcgisDiagnostics" type="button">Test pinned IPv4 ArcGIS stages</button><a class="button" href="/api/tectonic/features/diagnostic.csv?refresh=1" style="display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none">Download diagnostic CSV</a><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
     <div id="tectonicFeatureStatus" class="hint" style="margin:12px 0">Check the availability of PHIVOLCS and USGS tectonic context services.</div>
-    <div id="tectonicFeatureSources" class="pattern-grid"></div>
+    <div id="tectonicFeatureSources" class="pattern-grid"></div><div id="pinnedArcgisStatus" class="hint" style="margin-top:12px">Pinned IPv4 ArcGIS stage diagnostics have not been run.</div><pre id="pinnedArcgisResults" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:520px;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;margin-top:10px">No pinned IPv4 results yet.</pre>
     <div id="regionalRecurrenceStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run regional recurrence screening.</div>
     <div id="regionalRecurrenceTable" style="overflow:auto;margin-top:12px">No regional recurrence results loaded.</div>
     <div id="regionalRecurrenceNotes" class="notice" style="display:none;margin-top:12px"></div>
@@ -1160,6 +1160,15 @@
   window.addEventListener("resize", () => map.invalidateSize());
   setInterval(load, 5 * 60 * 1000);
 
+async function runPinnedArcgisDiagnostics(){
+ const button=document.getElementById("runPinnedArcgisDiagnostics"),status=document.getElementById("pinnedArcgisStatus"),panel=document.getElementById("pinnedArcgisResults");
+ if(button){button.disabled=true;button.textContent="Testing pinned IPv4…";} status.textContent="Testing direct IPv4 connections with hostname-preserving TLS SNI, then checking ArcGIS REST stages. This may take up to about one minute.";
+ try{const response=await fetch("/api/tectonic/pinned-arcgis-diagnostics");const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||"Pinned IPv4 diagnostic failed.");
+ status.textContent=`Completed ${new Date(data.generatedAt).toLocaleString()}. ArcGIS responded: ${data.summary.arcgisResponded}; host responded but ArcGIS unconfirmed: ${data.summary.hostRespondedArcgisUnconfirmed}; unreachable: ${data.summary.unreachable}.`;
+ panel.textContent=JSON.stringify(data,null,2);
+ }catch(error){status.textContent=error.message;panel.textContent="Diagnostic request failed.";}finally{if(button){button.disabled=false;button.textContent="Test pinned IPv4 ArcGIS stages";}}
+}
+document.getElementById("runPinnedArcgisDiagnostics")?.addEventListener("click",runPinnedArcgisDiagnostics);
 async function runOutboundNetworkDiagnostics(){
  const button=document.getElementById("runOutboundDiagnostics");
  if(button){button.disabled=true;button.textContent="Testing HTTPS...";}
