@@ -1726,40 +1726,65 @@ app.post("/api/global/catalog/reconcile", express.text({ type: ["text/csv", "app
 
 
 // ==========================================
-// V2.4.0 TECTONIC CONTEXT + REGIONAL RECURRENCE
+// V2.4.1 TECTONIC SOURCE DIAGNOSTICS + REGIONAL RECURRENCE
 // Official mapped features are context layers, not complete source-zone polygons.
 // ==========================================
 const TECTONIC_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 let tectonicFeatureCache = null;
-async function fetchArcgisLayerGeoJson(layerUrl, label) {
-  const url = `${layerUrl}/query?where=1%3D1&outFields=*&returnGeometry=true&outSR=4326&f=geojson&resultRecordCount=1000`;
+async function fetchArcgisLayerSummary(layerUrl, label, timeoutMs=45000) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 18000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, { headers: { Accept: "application/geo+json, application/json" }, signal: controller.signal });
-    if (!response.ok) throw new Error(`${label} service returned HTTP ${response.status}`);
-    const data = await response.json();
-    if (!data || !Array.isArray(data.features)) throw new Error(`${label} service did not return GeoJSON features`);
-    return { status: "available", featureCount: data.features.length, features: data.features, fetchedAt: new Date().toISOString() };
+    const metadataUrl = `${layerUrl}?f=pjson`;
+    const metadataResponse = await fetch(metadataUrl, { headers: { Accept: "application/json" }, signal: controller.signal });
+    if (!metadataResponse.ok) throw new Error(`${label} metadata returned HTTP ${metadataResponse.status}`);
+    const metadata = await metadataResponse.json();
+    if (metadata.error) throw new Error(`${label} metadata error: ${metadata.error.message || "ArcGIS error"}`);
+    const queryUrl = `${layerUrl}/query?where=1%3D1&returnCountOnly=true&f=pjson`;
+    const countResponse = await fetch(queryUrl, { headers: { Accept: "application/json" }, signal: controller.signal });
+    if (!countResponse.ok) throw new Error(`${label} count query returned HTTP ${countResponse.status}`);
+    const countData = await countResponse.json();
+    if (countData.error) throw new Error(`${label} count query error: ${countData.error.message || "ArcGIS error"}`);
+    if (!Number.isFinite(Number(countData.count))) throw new Error(`${label} returned no valid feature count`);
+    return {
+      status: "available", featureCount: Number(countData.count), fetchedAt: new Date().toISOString(),
+      layerName: metadata.name || metadata.mapName || label,
+      geometryType: metadata.geometryType || null,
+      spatialReference: metadata.extent?.spatialReference?.wkid || metadata.extent?.spatialReference?.latestWkid || null,
+      retrievalMode: "ArcGIS layer metadata and feature count; feature geometries are not downloaded"
+    };
   } finally { clearTimeout(timer); }
 }
 async function loadTectonicFeatures(force=false) {
   if (!force && tectonicFeatureCache && Date.now()-tectonicFeatureCache.loadedAt < TECTONIC_CACHE_TTL_MS) return tectonicFeatureCache.data;
   const sources = [
-    { key:"philippineActiveFaults", name:"PHIVOLCS Active Faults", url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer/0", scope:"Philippines", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer" },
-    { key:"philippineTrenches", name:"PHIVOLCS Philippine Trenches", url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer/0", scope:"Philippines", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer" },
-    { key:"globalPlateBoundaries", name:"USGS Tectonic Plate Boundaries", url:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer/1", scope:"Worldwide", sourceUrl:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer" }
+    { key:"philippineActiveFaults", name:"PHIVOLCS Active Faults (2025 layer)", candidates:[
+      { url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/ActiveFaultGeneric/MapServer/0", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/ActiveFaultGeneric/MapServer" },
+      { url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer/0", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCSPublic/ActiveFault/MapServer" }
+    ], scope:"Philippines" },
+    { key:"philippineTrenches", name:"PHIVOLCS Philippine Trenches", candidates:[
+      { url:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer/0", sourceUrl:"https://gisweb.phivolcs.dost.gov.ph/arcgis/rest/services/PHIVOLCS/Trench/MapServer" }
+    ], scope:"Philippines" },
+    { key:"globalPlateBoundaries", name:"USGS Tectonic Plate Boundaries", candidates:[
+      { url:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer/1", sourceUrl:"https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer" }
+    ], scope:"Worldwide" }
   ];
   const results = await Promise.all(sources.map(async source => {
-    try {
-      const data = await fetchArcgisLayerGeoJson(source.url, source.name);
-      return { ...source, status:data.status, featureCount:data.featureCount, fetchedAt:data.fetchedAt, features:data.features };
-    } catch (error) {
-      return { ...source, status:"unavailable", featureCount:null, error:error.name === "AbortError" ? "Request timed out" : error.message };
+    let lastError = "No source endpoint configured";
+    for (const candidate of source.candidates) {
+      try {
+        const data = await fetchArcgisLayerSummary(candidate.url, source.name);
+        return { key:source.key, name:source.name, url:candidate.url, sourceUrl:candidate.sourceUrl, scope:source.scope, ...data };
+      } catch (error) {
+        lastError = error.name === "AbortError" ? "Request timed out after 45 seconds" : error.message;
+      }
     }
+    return { key:source.key, name:source.name, url:source.candidates[0].url, sourceUrl:source.candidates[0].sourceUrl, scope:source.scope,
+      status:"unavailable", featureCount:null, error:lastError };
   }));
-  const data = { generatedAt:new Date().toISOString(), sources:results.map(({features,...r})=>r),
+  const data = { generatedAt:new Date().toISOString(), sources,
     summary:{available:results.filter(x=>x.status==="available").length, unavailable:results.filter(x=>x.status!=="available").length},
+    retrievalNote:"Availability is verified by reading ArcGIS layer metadata and querying the feature count. Geometries are not downloaded by this diagnostic endpoint.",
     caveat:"Faults, trenches and plate-boundary traces are tectonic context features. They are not interchangeable with complete, validated earthquake source-zone polygons." };
   tectonicFeatureCache = { loadedAt:Date.now(), data };
   return data;
@@ -1805,7 +1830,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.4.0",
+    version: "2.4.1",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
