@@ -1305,7 +1305,7 @@ app.get("/api/global/catalog/quality", (_req, res) => {
 
 
 // ==========================================
-// V2.2.0 CONDITIONAL MAGNITUDE-FREQUENCY ANALYSIS
+// V2.2.1 CONDITIONAL MAGNITUDE-FREQUENCY ANALYSIS + BIN RECONCILIATION
 // Uses only reported Mw-family events from the M5+ catalog.
 // The M5 threshold is a selection threshold, NOT an estimated Mc.
 // ==========================================
@@ -1361,18 +1361,39 @@ function buildMagnitudeFrequencyAnalysis(features) {
       eventCount:rows.length, ...fit};
   }).sort((a,b)=>b.eventCount-a.eventCount);
   const allFit = calculateBValue(mw.map(f=>Number(f.properties.mag)),5,0.1);
-  const bins = [];
-  for(let lo=5;lo<8.5;lo+=0.5){
-    const hi=lo+0.5;
-    bins.push({range:`${lo.toFixed(1)}–${(hi-0.1).toFixed(1)}`,
-      allReportedScales:valid.filter(f=>Number(f.properties.mag)>=lo && Number(f.properties.mag)<hi).length,
-      mwFamily:mw.filter(f=>Number(f.properties.mag)>=lo && Number(f.properties.mag)<hi).length});
-  }
+  // Use half-open bins through M7.5–7.9, then an open-ended M8.0+ bin.
+  // This ensures high-magnitude events (including M8.5+) are not silently omitted.
+  const binDefinitions = [
+    { min: 5.0, max: 5.5, range: "5.0–5.4" },
+    { min: 5.5, max: 6.0, range: "5.5–5.9" },
+    { min: 6.0, max: 6.5, range: "6.0–6.4" },
+    { min: 6.5, max: 7.0, range: "6.5–6.9" },
+    { min: 7.0, max: 7.5, range: "7.0–7.4" },
+    { min: 7.5, max: 8.0, range: "7.5–7.9" },
+    { min: 8.0, max: Infinity, range: "8.0+" }
+  ];
+  const countInBin = (rows, bin) => rows.filter(f => {
+    const mag = Number(f.properties.mag);
+    return mag >= bin.min && mag < bin.max;
+  }).length;
+  const bins = binDefinitions.map(bin => ({
+    range: bin.range,
+    allReportedScales: countInBin(valid, bin),
+    mwFamily: countInBin(mw, bin)
+  }));
+  const allBinTotal = bins.reduce((sum, bin) => sum + bin.allReportedScales, 0);
+  const mwBinTotal = bins.reduce((sum, bin) => sum + bin.mwFamily, 0);
+  const binReconciliation = {
+    status: allBinTotal === valid.length && mwBinTotal === mw.length ? "passed" : "failed",
+    allReportedScales: { catalogTotal: valid.length, magnitudeBinTotal: allBinTotal, difference: valid.length - allBinTotal },
+    mwFamily: { catalogTotal: mw.length, magnitudeBinTotal: mwBinTotal, difference: mw.length - mwBinTotal },
+    note: "The final 8.0+ bin includes all events with reported magnitude >= 8.0, including M8.5+ events."
+  };
   return {
     generatedAt:new Date().toISOString(), source:"USGS FDSN Event Web Service",
     catalogThreshold:"M5.0+ reported magnitude", totalValidRecords:valid.length,
     mwFamilyRecords:mw.length, mwFamilySharePercent:Number((mw.length/Math.max(valid.length,1)*100).toFixed(2)),
-    overall:allFit, cumulative, bins, regions,
+    overall:allFit, cumulative, bins, binReconciliation, regions,
     completeness:{status:"not_estimated", selectedMinimum:5, note:"The catalog was downloaded with a reported M5.0+ threshold. This truncation cannot establish the true magnitude of completeness (Mc)."},
     interpretation:"The b-value is conditional on reported Mw-family events in this M5+ catalog. It is an exploratory magnitude-frequency slope, not a validated regional hazard forecast.",
     limitations:[
@@ -1380,7 +1401,8 @@ function buildMagnitudeFrequencyAnalysis(features) {
       "The dataset starts at reported M5.0; Mc cannot be estimated from a catalog truncated at M5.0.",
       "The M5.0 fitting threshold is a data-selection threshold, not a claim that each region is complete above M5.0.",
       "Regional groups are provisional rectangular screening regions, not official tectonic source zones.",
-      "The bootstrap interval describes sampling variation conditional on this selected catalog; it does not include catalog completeness, magnitude uncertainty, or model uncertainty.",
+      "The current event-level bootstrap resamples earthquakes as if they were independent. Earthquake sequences are dependent, so this interval may understate uncertainty; a sequence-aware or space-time block bootstrap is a future improvement.",
+      "The bootstrap interval also excludes catalog completeness, magnitude uncertainty, and model uncertainty.",
       "The simple Gutenberg–Richter relationship may not fit every region or magnitude range. Results require sensitivity analysis and independent validation.",
       "No output predicts the date, time, epicenter, or magnitude of the next earthquake."
     ]
@@ -1619,7 +1641,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.2.0",
+    version: "2.2.1",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -1642,7 +1664,9 @@ app.get("/api/health", (_req, res) => {
       "Magnitude-type distribution and catalog-quality diagnostics (M5+ dataset; no unsupported completeness claim)",
       "Prior-versus-current worldwide catalog reconciliation by USGS event ID",
       "Conditional Mw-family magnitude-frequency analysis with bootstrap intervals",
-      "Regional Gutenberg-Richter b-value screening with explicit completeness limitations"
+      "Regional Gutenberg-Richter b-value screening with explicit completeness limitations",
+      "Open-ended M8.0+ magnitude bin and automatic magnitude-bin reconciliation",
+      "Explicit warning that event-level bootstrap intervals do not preserve earthquake-sequence dependence"
     ]
   });
 });
@@ -2408,6 +2432,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.2.0 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.2.1 running on port ${PORT}`
   );
 });
