@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.2.1</title>
+  <title>Cyxhunter Earthquake Pulse V2.4.7</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -234,13 +234,13 @@
 
 
   <section class="panel" id="regionalRecurrenceV24Panel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.6 Tectonic Connectivity Diagnostics &amp; Regional Recurrence Screening</h2><div class="hint">Uses official mapped fault, trench and plate-boundary context where available, alongside clearly labelled provisional regional recurrence summaries.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Run network diagnostics</button><button id="runOutboundDiagnostics" type="button">Test general HTTPS connectivity</button><button id="runPinnedArcgisDiagnostics" type="button">Test pinned IPv4 ArcGIS stages</button><a class="button" href="/api/tectonic/features/diagnostic.csv?refresh=1" style="display:inline-flex;align-items:center;padding:8px 12px;border:1px solid var(--line);border-radius:8px;text-decoration:none">Download diagnostic CSV</a><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
-    <div id="tectonicFeatureStatus" class="hint" style="margin:12px 0">Check the availability of PHIVOLCS and USGS tectonic context services.</div>
-    <div id="tectonicFeatureSources" class="pattern-grid"></div><div id="pinnedArcgisStatus" class="hint" style="margin-top:12px">Pinned IPv4 ArcGIS stage diagnostics have not been run.</div><pre id="pinnedArcgisResults" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:520px;overflow:auto;padding:12px;border:1px solid var(--line);border-radius:8px;margin-top:10px">No pinned IPv4 results yet.</pre>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.4.7 Offline Tectonic Context &amp; Regional Recurrence Screening</h2><div class="hint">Loads a downloadable global plate-boundary dataset directly in the visitor’s browser; no Render-side ArcGIS connection is required.</div></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="loadTectonicFeatures" type="button">Load global plate boundaries</button><button id="clearTectonicFeatures" type="button">Hide plate boundaries</button><button id="runRegionalRecurrence" type="button">Run regional recurrence</button></div></div>
+    <div id="tectonicFeatureStatus" class="hint" style="margin:12px 0">Plate-boundary data has not been loaded. Select “Load global plate boundaries” to display the downloadable dataset on the maps.</div>
+    <div id="tectonicFeatureSources" class="pattern-grid"></div>
     <div id="regionalRecurrenceStatus" class="hint" style="margin:12px 0">Download the worldwide catalog first, then run regional recurrence screening.</div>
     <div id="regionalRecurrenceTable" style="overflow:auto;margin-top:12px">No regional recurrence results loaded.</div>
     <div id="regionalRecurrenceNotes" class="notice" style="display:none;margin-top:12px"></div>
-    <p class="hint" style="margin-top:10px">Official fault/trench/plate-boundary traces are tectonic context, not complete earthquake source zones. Recurrence regions in this release remain provisional rectangular screening areas. No result predicts the next earthquake.</p>
+    <p class="hint" style="margin-top:10px">The global plate-boundary layer is tectonic context only, not an active-fault inventory, complete earthquake source-zone model, or hazard map. Philippine active-fault and trench layers are not included because the official services were unreachable from the application environment. Recurrence regions remain provisional rectangular screening areas. No result predicts the next earthquake.</p>
   </section>
 
   <section class="panel" id="catalogReconciliationPanel" style="margin-top:14px">
@@ -373,6 +373,39 @@
     attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
   }).addTo(historyMap);
   const historyMarkers = L.featureGroup().addTo(historyMap);
+  // Shared tectonic context overlay; loaded directly by the visitor's browser.
+  const tectonicLayers = {
+    live: L.layerGroup().addTo(map),
+    timeline: L.layerGroup().addTo(timelineMap),
+    history: L.layerGroup().addTo(historyMap)
+  };
+  let tectonicGeoJson = null;
+  const PLATE_BOUNDARY_GEOJSON_URL = "https://hifld.publicenvirodata.org/storage/hifld/plate-boundaries/plate-boundaries/v1.0.0/geojson/plate-boundaries-geojson.geojson";
+  function plateBoundaryStyle(feature) {
+    const label = String(feature?.properties?.LABEL || "").toLowerCase();
+    const color = label.includes("convergent") ? "#f97316" : label.includes("divergent") ? "#38bdf8" : label.includes("transform") ? "#c084fc" : "#94a3b8";
+    return { color, weight: 2, opacity: 0.88 };
+  }
+  function renderTectonicOverlay() {
+    Object.values(tectonicLayers).forEach(group => group.clearLayers());
+    if (!tectonicGeoJson) return;
+    Object.entries(tectonicLayers).forEach(([mapName, group]) => {
+      L.geoJSON(tectonicGeoJson, {
+        style: plateBoundaryStyle,
+        onEachFeature: (feature, layer) => {
+          const props = feature.properties || {};
+          layer.bindPopup(`<strong>${escapeHtml(props.LABEL || "Plate boundary")}</strong><br>${escapeHtml(props.NAME || "Boundary name not supplied")}<br><span style="font-size:11px">USGS tectonic context dataset</span>`);
+        }
+      }).addTo(group);
+    });
+  }
+  function clearTectonicOverlay() {
+    tectonicGeoJson = null;
+    Object.values(tectonicLayers).forEach(group => group.clearLayers());
+    $("tectonicFeatureStatus").textContent = "Global plate boundaries hidden from all maps.";
+    $("tectonicFeatureSources").innerHTML = "";
+  }
+
   function historyMarkerColor(m) {
     return Number(m)>=6?"#e34d59":Number(m)>=4?"#f28e45":Number(m)>=2?"#f2c14e":"#4ab6a5";
   }
@@ -1056,15 +1089,28 @@
 
 
   async function loadTectonicFeatureSources() {
-    const btn=$("loadTectonicFeatures"), status=$("tectonicFeatureStatus"); btn.disabled=true; btn.textContent="Checking…"; status.textContent="Checking DNS, HTTPS metadata and ArcGIS feature-count requests independently…";
+    const btn=$("loadTectonicFeatures"), status=$("tectonicFeatureStatus");
+    btn.disabled=true; btn.textContent="Loading dataset…";
+    status.textContent="Downloading the public GeoJSON dataset directly from HIFLD Next…";
     try {
-      const response=await fetch("/api/tectonic/features?refresh=1"); const data=await response.json(); if(!response.ok||!data.ok) throw new Error(data.error||"Unable to check tectonic sources.");
-      status.textContent=`Checked ${new Date(data.generatedAt).toLocaleString()}. Available: ${data.summary.available}; unavailable: ${data.summary.unavailable}. ${escapeHtml(data.diagnosticMethod||"")}`;
-      $("tectonicFeatureSources").innerHTML=data.sources.map(s=>`<div class="pattern-subpanel"><h3>${escapeHtml(s.name)}</h3><p><strong>Status:</strong> ${escapeHtml(s.status)}</p><p><strong>DNS:</strong> ${escapeHtml(s.dns?.status||"not reported")}</p><p><strong>Metadata:</strong> ${escapeHtml(s.metadata?.status||"not reported")}${s.metadata?.elapsedMs?` (${s.metadata.elapsedMs} ms)`:""}</p><p><strong>Feature count:</strong> ${s.featureCount===null?"Not retrieved":Number(s.featureCount).toLocaleString()}</p><p><strong>Count query:</strong> ${escapeHtml(s.featureCountCheck?.status||"not reported")}${s.featureCountCheck?.elapsedMs?` (${s.featureCountCheck.elapsedMs} ms)`:""}</p><p class="hint">${escapeHtml(s.error||s.failureStage||s.scope)} ${s.dns?.code?`· DNS ${escapeHtml(s.dns.code)}`:""} ${s.metadata?.code?`· ${escapeHtml(s.metadata.code)}`:""}</p><a href="${escapeHtml(s.sourceUrl)}" target="_blank" rel="noopener">Open source service</a></div>`).join("");
-      $("tectonicFeatureSources").insertAdjacentHTML("beforeend",`<div class="notice" style="grid-column:1/-1">${escapeHtml(data.caveat)}</div>`);
-    } catch(error) { status.textContent=error.message; } finally { btn.disabled=false; btn.textContent="Run network diagnostics"; }
+      if (!tectonicGeoJson) {
+        const response=await fetch(PLATE_BOUNDARY_GEOJSON_URL, {mode:"cors",cache:"force-cache"});
+        if(!response.ok) throw new Error(`Dataset host returned HTTP ${response.status}.`);
+        const data=await response.json();
+        if(data.type!=="FeatureCollection" || !Array.isArray(data.features) || !data.features.length) throw new Error("The downloaded file is not a valid GeoJSON FeatureCollection.");
+        tectonicGeoJson=data;
+      }
+      renderTectonicOverlay();
+      const count=tectonicGeoJson.features.length;
+      status.textContent=`Loaded ${count.toLocaleString()} global plate-boundary features on the live, timeline and historical maps. Dataset issued 2024-08-27; latest source activity 2025-04-08.`;
+      $("tectonicFeatureSources").innerHTML=`<div class="pattern-subpanel"><h3>Global tectonic plate boundaries</h3><p><strong>Status:</strong> Loaded in browser</p><p><strong>Features:</strong> ${count.toLocaleString()}</p><p><strong>Producer:</strong> U.S. Geological Survey (USGS)</p><p><strong>Dataset host:</strong> HIFLD Next / Public Environmental Data Partners</p><p><strong>Source dates:</strong> Issued 2024-08-27; latest source activity 2025-04-08</p><p><a href="https://hifld.publicenvirodata.org/collections/hifld/datasets/plate-boundaries/files/plate-boundaries" target="_blank" rel="noopener">Dataset details and metadata</a> · <a href="https://earthquake.usgs.gov/arcgis/rest/services/eq/map_plateboundaries/MapServer" target="_blank" rel="noopener">USGS source service</a></p></div><div class="notice">This layer shows global tectonic plate-boundary traces for geographic context. It is not an active-fault inventory, complete earthquake source-zone model, or hazard map. Philippine active-fault and trench layers are not included in this release.</div>`;
+    } catch(error) {
+      status.textContent=`Unable to load plate-boundary data in this browser: ${error.message} Check whether the dataset host is reachable and allows cross-origin access.`;
+      $("tectonicFeatureSources").innerHTML=`<div class="notice">The dataset is hosted outside this application, so browser access depends on the host's availability and CORS policy. Existing earthquake monitoring and analysis functions are unaffected.</div>`;
+    } finally { btn.disabled=false; btn.textContent="Load global plate boundaries"; }
   }
   $("loadTectonicFeatures").addEventListener("click",loadTectonicFeatureSources);
+  $("clearTectonicFeatures").addEventListener("click",clearTectonicOverlay);
   async function runRegionalRecurrenceV24() {
     const btn=$("runRegionalRecurrence"), status=$("regionalRecurrenceStatus"); btn.disabled=true; btn.textContent="Calculating…"; status.textContent="Calculating regional M5+, M6+, and M7+ historical recurrence summaries…";
     try {
