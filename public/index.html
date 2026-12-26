@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.5.6</title>
+  <title>Cyxhunter Earthquake Pulse V2.5.7</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -84,7 +84,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.6</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
+  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.7</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
   <div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div>
 </header>
 <main>
@@ -237,7 +237,7 @@
 
 
   <section class="panel" id="aftershockAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.6 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.7 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
     <div class="pattern-grid" style="margin-top:12px">
       <label class="pattern-subpanel">Historical period<br><select id="aftershockYears"><option value="5">5 years</option><option value="10" selected>10 years</option><option value="20">20 years</option><option value="30">30 years</option></select></label>
       <label class="pattern-subpanel">Minimum magnitude<br><select id="aftershockMinMag"><option>3</option><option selected>3.5</option><option>4</option><option>4.5</option><option>5</option></select></label>
@@ -264,10 +264,11 @@
   </section>
 
   <section class="panel" id="historicalRateEstimatePanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.6 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.7 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
     <div id="historicalRateEstimateStatus" class="hint" style="margin:12px 0">Download the worldwide M5+ catalog first. The report uses that catalog and does not predict future earthquakes.</div>
     <div id="historicalRateEstimateStats" class="history-stats"></div>
     <h3 style="margin-top:14px">Worldwide and Philippines estimates</h3><div id="historicalRateEstimateTables" style="overflow:auto">No estimate report loaded.</div>
+    <div id="historicalRateEstimateScopes" class="notice" style="margin-top:12px;display:none"></div>
     <h3 style="margin-top:16px">Historical activity areas</h3><p class="hint">Map markers show approximate centers of broad screening regions ranked by historical event rates. They are not predicted epicenters.</p><div id="historicalRateEstimateMap" style="height:390px;border-radius:12px;border:1px solid var(--line)"></div>
     <div id="historicalRateEstimateRegions" style="overflow:auto;margin-top:12px"></div>
     <div id="historicalRateEstimateNotes" class="notice" style="display:none;margin-top:12px"></div>
@@ -1203,10 +1204,15 @@
       const response=await fetch("/api/global/catalog/historical-rate-estimates");const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||"Historical-rate report failed.");
       const a=data.analysis;status.textContent=`Completed ${new Date(a.generatedAt).toLocaleString()}. ${Number(a.catalog.records).toLocaleString()} records across ${a.catalog.exposureYears} years (${a.catalog.start.slice(0,10)} to ${a.catalog.end.slice(0,10)}).`;
       $("historicalRateEstimateStats").innerHTML=[["Catalog records",Number(a.catalog.records).toLocaleString()],["Exposure period",`${a.catalog.exposureYears} years`],["Worldwide M5+",a.worldwide[0].count.toLocaleString()],["Philippines M5+",a.philippines[0].count.toLocaleString()]].map(([l,v])=>`<div class="history-stat"><span class="label">${escapeHtml(l)}</span><b>${escapeHtml(v)}</b></div>`).join("");
-      const makeTable=(title,arr)=>`<h4>${title}</h4><table style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:7px">Magnitude</th><th>Historical count</th><th>Annual rate</th>${a.windows.map(w=>`<th>${w.label}<br><span class="hint">expected / P(≥1)</span></th>`).join("")}</tr></thead><tbody>${arr.map(e=>`<tr><td style="padding:7px;border-top:1px solid var(--line)"><b>M${e.threshold}+</b></td><td style="text-align:center;border-top:1px solid var(--line)">${e.count.toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--line)">${e.annualRate}/yr</td>${e.windows.map(w=>`<td style="text-align:center;border-top:1px solid var(--line)">${w.expectedEvents}<br><span class="hint">${w.probabilityAtLeastOnePercent}%</span><br><span class="hint">95% range ${w.approximateCountRange95[0]}–${w.approximateCountRange95[1]}</span></td>`).join("")}</tr>`).join("")}</tbody></table>`;
-      $("historicalRateEstimateTables").innerHTML=makeTable("Worldwide",a.worldwide)+makeTable("Philippines (broad bounding-box screening area)",a.philippines);
+      const probabilityLabel=value=>value>=99.95?"≈100%":`${value}%`;
+      const makeTable=(title,arr)=>`<h4>${title}</h4><table style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:7px">Magnitude</th><th>Historical count</th><th>Annual rate</th>${a.windows.map(w=>`<th>${w.label}<br><span class="hint">expected / P(≥1)</span></th>`).join("")}</tr></thead><tbody>${arr.map(e=>`<tr><td style="padding:7px;border-top:1px solid var(--line)"><b>M${e.threshold}+</b></td><td style="text-align:center;border-top:1px solid var(--line)">${e.count.toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--line)">${e.annualRate}/yr</td>${e.windows.map(w=>`<td style="text-align:center;border-top:1px solid var(--line)">${w.expectedEvents}<br><span class="hint">${probabilityLabel(w.probabilityAtLeastOnePercent)}</span><br><span class="hint">approx. 95% expected-count range ${w.approximateCountRange95[0]}–${w.approximateCountRange95[1]}</span></td>`).join("")}</tr>`).join("")}</tbody></table>`;
+      $("historicalRateEstimateTables").innerHTML=makeTable("Worldwide",a.worldwide)+makeTable("Philippines — broad bounding-box screening area",a.philippines);
+      const g=a.geographicScopes||{};const box=g.philippinesBoundingBox,near=g.philippinesAndNearby;
+      if(box&&near){$("historicalRateEstimateScopes").style.display="block";$("historicalRateEstimateScopes").innerHTML=`<strong>Why the Philippine counts differ:</strong><p><b>Philippines summary table:</b> ${escapeHtml(box.name)} (${box.south}–${box.north}°N, ${box.west}–${box.east}°E). ${escapeHtml(box.definition)}</p><p><b>“Philippines &amp; nearby” regional ranking:</b> ${escapeHtml(near.name)} (${near.south}–${near.north}°N, ${near.west}–${near.east}°E). ${escapeHtml(near.definition)}</p><p>These are different geographic screening rectangles, so their event counts are not directly interchangeable. Neither is an official national boundary or tectonic source zone.</p>`;}
+
       const ranked=a.rankedByThreshold[0].regions;$("historicalRateEstimateRegions").innerHTML=`<h4>Highest historical activity rates by provisional region</h4><table style="width:100%;border-collapse:collapse;min-width:620px"><thead><tr><th style="text-align:left;padding:7px">Threshold</th><th>Region</th><th>Observed count</th><th>Historical annual rate</th></tr></thead><tbody>${a.rankedByThreshold.map(x=>x.regions.map(r=>`<tr><td style="padding:7px;border-top:1px solid var(--line)">M${x.threshold}+</td><td style="border-top:1px solid var(--line)">${escapeHtml(r.name)}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.count}</td><td style="text-align:center;border-top:1px solid var(--line)">${r.annualRate}/yr</td></tr>`).join("")).join("")}</tbody></table>`;
       if(historicalRateMap){historicalRateMap.remove();historicalRateMap=null;}historicalRateMap=L.map("historicalRateEstimateMap",{worldCopyJump:true}).setView([15,10],2);L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"&copy; OpenStreetMap contributors",maxZoom:18}).addTo(historicalRateMap);
+      const scopes=a.geographicScopes||{};if(scopes.philippinesBoundingBox){const b=scopes.philippinesBoundingBox;L.rectangle([[b.south,b.west],[b.north,b.east]],{color:"#2563eb",weight:2,fillOpacity:.04,dashArray:"5 4"}).addTo(historicalRateMap).bindPopup(`<b>${escapeHtml(b.name)}</b><br>${b.south}–${b.north}°N, ${b.west}–${b.east}°E<br><small>Summary-table scope; broad rectangle, not national coastline.</small>`);}if(scopes.philippinesAndNearby){const b=scopes.philippinesAndNearby;L.rectangle([[b.south,b.west],[b.north,b.east]],{color:"#0f766e",weight:2,fillOpacity:.02,dashArray:"3 5"}).addTo(historicalRateMap).bindPopup(`<b>${escapeHtml(b.name)}</b><br>${b.south}–${b.north}°N, ${b.west}–${b.east}°E<br><small>Wider regional-ranking scope.</small>`);}
       const points=a.regions.filter(r=>r.classification!=="residual_unassigned_group");points.forEach(r=>{const rate=r.estimates[0].annualRate;const marker=L.circleMarker([r.center.lat,r.center.lon],{radius:Math.max(5,Math.min(15,5+Math.sqrt(rate)*1.2)),color:"#c65d28",fillColor:"#e88b3a",fillOpacity:.65,weight:1}).addTo(historicalRateMap);marker.bindPopup(`<b>${escapeHtml(r.name)}</b><br>M5+ historical rate: ${rate}/year<br>Observed M5+ count: ${r.estimates[0].count}<br><small>Approximate region center; not a predicted epicenter.</small>`);});
       L.circleMarker([13,121.5],{radius:8,color:"#2365a8",fillColor:"#3b82c4",fillOpacity:.7}).addTo(historicalRateMap).bindPopup("Philippines broad bounding-box screening center — historical statistics only, not a predicted location.");
       setTimeout(()=>historicalRateMap&&historicalRateMap.invalidateSize(),100);
