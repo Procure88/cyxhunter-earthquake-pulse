@@ -1983,7 +1983,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.5.4",
+    version: "2.5.5",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2015,7 +2015,7 @@ app.get("/api/health", (_req, res) => {
       "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
       "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations",
-      "V2.5.4 heuristic association scores, possible parent/related candidate links, depth-outlier warnings, exclusive assignment and boundary-limited Omori fit diagnostics"
+      "V2.5.5 clearer parent/related time direction, expanded depth-outlier percentages, relationship summaries and explicit unstable-fit presentation"
     ]
   });
 });
@@ -2453,6 +2453,8 @@ function buildAftershockCandidates(features, radiusKm, associationWindowDays, ob
     const depthDifferences=depthPairs.map(e=>Math.abs(e.depth-main.depth));
     const depthOutlierCountOver20Km=depthDifferences.filter(d=>d>20).length;
     const depthOutlierCountOver50Km=depthDifferences.filter(d=>d>50).length;
+    const depthOutlierPercentOver20Km=depthDifferences.length?Number((depthOutlierCountOver20Km/depthDifferences.length*100).toFixed(1)):null;
+    const depthOutlierPercentOver50Km=depthDifferences.length?Number((depthOutlierCountOver50Km/depthDifferences.length*100).toFixed(1)):null;
     const depthOutlierWarning=depthOutlierCountOver50Km>0
       ? `${depthOutlierCountOver50Km} assigned event(s) differ from the candidate mainshock depth by more than 50 km; inspect depth quality and possible unrelated events.`
       : depthOutlierCountOver20Km>0
@@ -2480,7 +2482,7 @@ function buildAftershockCandidates(features, radiusKm, associationWindowDays, ob
       aftershockCandidates:after.length,uniqueAssignedAftershockEvents:after.length,
       firstCandidateTime:new Date(after[0].time).toISOString(),lastCandidateTime:new Date(after[after.length-1].time).toISOString(),
       radiusKm,associationWindowDays,observationDays,fullyObserved,
-      associationDiagnostics:{medianDistanceKm:medianDistanceKm===null?null:Number(medianDistanceKm.toFixed(2)),maximumDistanceKm:Number(Math.max(...eventDistances).toFixed(2)),medianAbsoluteDepthDifferenceKm:medianDepthDifferenceKm===null?null:Number(medianDepthDifferenceKm.toFixed(2)),maximumAbsoluteDepthDifferenceKm:depthDifferences.length?Number(Math.max(...depthDifferences).toFixed(2)):null,depthComparableEventCount:depthPairs.length,depthWithin20KmPercent:depthDifferences.length?Number((depthDifferences.filter(d=>d<=20).length/depthDifferences.length*100).toFixed(1)):null,depthOutlierCountOver20Km,depthOutlierCountOver50Km,depthOutlierWarning,maxSubsequentMagnitude:Number(maxSubsequentMagnitude.toFixed(2)),mainshockMagnitudeMinusMaxSubsequent:Number(magnitudeDifference.toFixed(2)),activeSevenDayBins:activeWeeks,totalSevenDayBins:totalWeeks},
+      associationDiagnostics:{medianDistanceKm:medianDistanceKm===null?null:Number(medianDistanceKm.toFixed(2)),maximumDistanceKm:Number(Math.max(...eventDistances).toFixed(2)),medianAbsoluteDepthDifferenceKm:medianDepthDifferenceKm===null?null:Number(medianDepthDifferenceKm.toFixed(2)),maximumAbsoluteDepthDifferenceKm:depthDifferences.length?Number(Math.max(...depthDifferences).toFixed(2)):null,depthComparableEventCount:depthPairs.length,depthWithin20KmPercent:depthDifferences.length?Number((depthDifferences.filter(d=>d<=20).length/depthDifferences.length*100).toFixed(1)):null,depthOutlierCountOver20Km,depthOutlierCountOver50Km,depthOutlierPercentOver20Km,depthOutlierPercentOver50Km,depthOutlierWarning,maxSubsequentMagnitude:Number(maxSubsequentMagnitude.toFixed(2)),mainshockMagnitudeMinusMaxSubsequent:Number(magnitudeDifference.toFixed(2)),activeSevenDayBins:activeWeeks,totalSevenDayBins:totalWeeks},
       associationScreeningScore,associationScreeningGrade,
       associationScreeningComponents:{eventSupport:Number(eventSupportScore.toFixed(1)),temporalSupport:Number(temporalSupportScore.toFixed(1)),spatialConcentration:Number(spatialConcentrationScore.toFixed(1)),depthSimilarity:Number(depthSimilarityScore.toFixed(1)),mainshockMagnitudeDominance:Number(mainshockDominanceScore.toFixed(1)),fitStability:Number(fitStabilityScore.toFixed(1))},
       fit
@@ -2501,7 +2503,7 @@ function buildAftershockCandidates(features, radiusKm, associationWindowDays, ob
       const distanceKm=haversineKm(child.lat,child.lon,other.lat,other.lon);
       if(distanceKm>radiusKm) continue;
       const possibleParent=deltaDays>0 && other.mag>child.mag;
-      related.push({id:other.feature.id,magnitude:other.mag,place:other.feature.properties?.place||"Unknown",time:new Date(other.time).toISOString(),distanceKm:Number(distanceKm.toFixed(2)),timeOffsetDays:Number(deltaDays.toFixed(2)),relationship:possibleParent?"possible_parent_candidate":"nearby_related_candidate"});
+      related.push({id:other.feature.id,magnitude:other.mag,place:other.feature.properties?.place||"Unknown",time:new Date(other.time).toISOString(),distanceKm:Number(distanceKm.toFixed(2)),timeOffsetDays:Number(deltaDays.toFixed(2)),relationship:possibleParent?"possible_parent_candidate":"nearby_related_candidate",timeRelation:deltaDays>0?"before":"after",timeOffsetAbsoluteDays:Number(Math.abs(deltaDays).toFixed(2))});
     }
     related.sort((a,b)=>Math.abs(a.timeOffsetDays)-Math.abs(b.timeOffsetDays)||a.distanceKm-b.distanceKm);
     const parents=related.filter(x=>x.relationship==="possible_parent_candidate").sort((a,b)=>b.magnitude-a.magnitude||a.distanceKm-b.distanceKm);
@@ -2521,9 +2523,11 @@ function buildAftershockCandidates(features, radiusKm, associationWindowDays, ob
   const totalAssignedAftershockEvents=assignments.reduce((sum,x)=>sum+x.after.length,0);
   const overlappingCandidateAssignments=Math.max(0,totalAssignedAftershockEvents-allAssignedIds.size);
   const possibleParentRelationshipCount=returned.filter(x=>x.possibleParentCandidates.length>0).length;
+  const possibleParentLinkCount=returned.reduce((sum,x)=>sum+x.possibleParentCandidates.length,0);
   const relatedCandidateRelationshipCount=returned.reduce((sum,x)=>sum+x.relatedCandidateCount,0);
+  const relatedCandidateSequenceCount=returned.filter(x=>x.relatedCandidateCount>0).length;
   const depthOutlierSequenceCount=returned.filter(x=>x.associationDiagnostics.depthOutlierCountOver20Km>0).length;
-  return {sequences:returned,candidateMainshockCount:candidateMains.length,totalCandidateSequenceCount:results.length,returnedSequenceCount:returned.length,uniqueAssignedAftershockEvents:returnedUniqueAssignedAftershockEvents,uniqueAssignedAftershockEventsAllCandidateMainshocks:allAssignedIds.size,overlappingCandidateAssignments,exclusiveAssignment:overlappingCandidateAssignments===0,possibleParentRelationshipCount,relatedCandidateRelationshipCount,depthOutlierSequenceCount};
+  return {sequences:returned,candidateMainshockCount:candidateMains.length,totalCandidateSequenceCount:results.length,returnedSequenceCount:returned.length,uniqueAssignedAftershockEvents:returnedUniqueAssignedAftershockEvents,uniqueAssignedAftershockEventsAllCandidateMainshocks:allAssignedIds.size,overlappingCandidateAssignments,exclusiveAssignment:overlappingCandidateAssignments===0,possibleParentRelationshipCount,possibleParentLinkCount,relatedCandidateRelationshipCount,relatedCandidateSequenceCount,depthOutlierSequenceCount};
 }
 
 app.get("/api/history/aftershock-analysis", async (req,res)=>{
@@ -2534,7 +2538,7 @@ app.get("/api/history/aftershock-analysis", async (req,res)=>{
     const associationWindowDays=validSequenceDays(req.query.windowDays);
     const observationDays=[7,14,30,60].includes(Number(req.query.observationDays))?Number(req.query.observationDays):30;
     const minAftershocks=[3,5,10].includes(Number(req.query.minAftershocks))?Number(req.query.minAftershocks):5;
-    const key=`aftershock-screen-v254:${years}:${minmag}:${radiusKm}:${associationWindowDays}:${observationDays}:${minAftershocks}`;
+    const key=`aftershock-screen-v255:${years}:${minmag}:${radiusKm}:${associationWindowDays}:${observationDays}:${minAftershocks}`;
     const cached=getCached(key);
     if(cached) return res.json({...cached,cached:true});
     const end=new Date(),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-years);
@@ -2544,8 +2548,8 @@ app.get("/api/history/aftershock-analysis", async (req,res)=>{
     const fitReady=sequences.filter(s=>["omori_preferred","constant_rate_preferred","no_clear_model_preference","boundary_limited"].includes(s.fit.status)).length;
     const incomplete=sequences.filter(s=>s.fit.status==="incomplete_observation").length;
     const boundaryLimited=sequences.filter(s=>s.fit.boundaryLimited).length;
-    const payload={ok:true,version:"2.5.4",source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,radiusKm,associationWindowDays,observationDays,minimumAftershocks:minAftershocks,candidateMainshockCount:built.candidateMainshockCount,candidateSequenceCount:built.totalCandidateSequenceCount,returnedSequenceCount:built.returnedSequenceCount,uniqueAssignedAftershockEvents:built.uniqueAssignedAftershockEvents,uniqueAssignedAftershockEventsAllCandidateMainshocks:built.uniqueAssignedAftershockEventsAllCandidateMainshocks,overlappingCandidateAssignments:built.overlappingCandidateAssignments,exclusiveAssignment:built.exclusiveAssignment,fitReadySequenceCount:fitReady,incompleteObservationCount:incomplete,boundaryLimitedFitCount:boundaryLimited,associationScreeningGrades:{higher:sequences.filter(s=>s.associationScreeningGrade==="higher").length,moderate:sequences.filter(s=>s.associationScreeningGrade==="moderate").length,lower:sequences.filter(s=>s.associationScreeningGrade==="lower").length},possibleParentRelationshipCount:built.possibleParentRelationshipCount,relatedCandidateRelationshipCount:built.relatedCandidateRelationshipCount,depthOutlierSequenceCount:built.depthOutlierSequenceCount,sequences,
-      method:`Retrospective screening: candidate mainshocks are local magnitude maxima within ${associationWindowDays} days before/after and ${radiusKm} km. Subsequent events within ${observationDays} days and ${radiusKm} km are assigned exclusively to one eligible candidate using the smallest normalized space-time score (distance/radius + elapsed time/follow-up); candidate-mainshock events are reserved and are not reassigned as aftershocks. Each candidate receives a heuristic association screening score (0–100), not a probability or statistical confidence value. The weighted components are event support 20%, temporal coverage 15%, spatial concentration 25%, depth similarity 20%, mainshock magnitude dominance 10% and fit stability 10%; grades are higher (75–100), moderate (55–74) and lower (0–54). Depth diagnostics compare each assigned event with the candidate mainshock. Only complete follow-ups are eligible for exploratory modified Omori rate n(t)=K/(t+c)^p versus constant-rate Poisson comparison using AIC. V2.5.4 also reports possible parent/related candidate-mainshock links across the observation window and depth-difference outlier warnings; these are review flags, not confirmed physical relationships.`,
+    const payload={ok:true,version:"2.5.5",source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,radiusKm,associationWindowDays,observationDays,minimumAftershocks:minAftershocks,candidateMainshockCount:built.candidateMainshockCount,candidateSequenceCount:built.totalCandidateSequenceCount,returnedSequenceCount:built.returnedSequenceCount,uniqueAssignedAftershockEvents:built.uniqueAssignedAftershockEvents,uniqueAssignedAftershockEventsAllCandidateMainshocks:built.uniqueAssignedAftershockEventsAllCandidateMainshocks,overlappingCandidateAssignments:built.overlappingCandidateAssignments,exclusiveAssignment:built.exclusiveAssignment,fitReadySequenceCount:fitReady,incompleteObservationCount:incomplete,boundaryLimitedFitCount:boundaryLimited,associationScreeningGrades:{higher:sequences.filter(s=>s.associationScreeningGrade==="higher").length,moderate:sequences.filter(s=>s.associationScreeningGrade==="moderate").length,lower:sequences.filter(s=>s.associationScreeningGrade==="lower").length},possibleParentRelationshipCount:built.possibleParentRelationshipCount,possibleParentLinkCount:built.possibleParentLinkCount,relatedCandidateRelationshipCount:built.relatedCandidateRelationshipCount,relatedCandidateSequenceCount:built.relatedCandidateSequenceCount,depthOutlierSequenceCount:built.depthOutlierSequenceCount,sequences,
+      method:`Retrospective screening: candidate mainshocks are local magnitude maxima within ${associationWindowDays} days before/after and ${radiusKm} km. Subsequent events within ${observationDays} days and ${radiusKm} km are assigned exclusively to one eligible candidate using the smallest normalized space-time score (distance/radius + elapsed time/follow-up); candidate-mainshock events are reserved and are not reassigned as aftershocks. Each candidate receives a heuristic association screening score (0–100), not a probability or statistical confidence value. The weighted components are event support 20%, temporal coverage 15%, spatial concentration 25%, depth similarity 20%, mainshock magnitude dominance 10% and fit stability 10%; grades are higher (75–100), moderate (55–74) and lower (0–54). Depth diagnostics compare each assigned event with the candidate mainshock. Only complete follow-ups are eligible for exploratory modified Omori rate n(t)=K/(t+c)^p versus constant-rate Poisson comparison using AIC. V2.5.5 reports possible parent/related candidate-mainshock links with explicit before/after direction, depth-outlier counts and percentages, and clearer warnings for unstable boundary-limited model fits; these are review flags, not confirmed physical relationships.`,
       limitations:[
         "These are algorithmically selected candidate sequences, not verified foreshock-mainshock-aftershock classifications; the largest event in a local association window is selected as the candidate mainshock.",
         "Each catalog event is assigned to at most one displayed candidate sequence. Exclusive assignment is a transparent screening rule, not proof that the selected sequence is the physically correct parent sequence.",
@@ -3020,6 +3024,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.5.4 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.5.5 running on port ${PORT}`
   );
 });
