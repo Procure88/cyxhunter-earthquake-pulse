@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.5.10</title>
+  <title>Cyxhunter Earthquake Pulse V2.5.13</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -14,9 +14,26 @@
   <style>
     :root{--bg:#0b1220;--panel:#111c2e;--panel2:#17243a;--text:#edf3fb;--muted:#9eb0c7;--line:#263750;--accent:#37b6a4;--warn:#ffbd59}
     *{box-sizing:border-box}
-    body{margin:0;background:var(--bg);color:var(--text);font-family:Inter,Arial,sans-serif}
-    header{padding:22px max(20px,calc((100vw - 1400px)/2));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:#0d1728}
-    .brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#1a9c92,#2468a9);display:grid;place-items:center;font-size:22px;font-weight:800}
+    body{
+      margin:0;color:var(--text);font-family:Inter,Arial,sans-serif;
+      background-color:#081321;
+      background-image:
+        radial-gradient(ellipse at 12% 8%,rgba(24,150,151,.16),transparent 34%),
+        radial-gradient(ellipse at 88% 18%,rgba(37,105,173,.18),transparent 36%),
+        radial-gradient(ellipse at 52% 78%,rgba(15,83,119,.13),transparent 42%),
+        repeating-linear-gradient(0deg,rgba(112,176,205,.025) 0,rgba(112,176,205,.025) 1px,transparent 1px,transparent 42px),
+        repeating-linear-gradient(90deg,rgba(112,176,205,.025) 0,rgba(112,176,205,.025) 1px,transparent 1px,transparent 42px),
+        linear-gradient(145deg,#081321 0%,#0b1728 48%,#091625 100%);
+      background-attachment:fixed;
+    }
+    body:after{
+      content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;opacity:.22;
+      background:
+        radial-gradient(circle at 83% 28%,transparent 0 110px,rgba(65,183,180,.12) 111px 112px,transparent 113px 164px,rgba(65,183,180,.08) 165px 166px,transparent 167px 220px),
+        radial-gradient(circle at 16% 72%,transparent 0 90px,rgba(69,144,190,.10) 91px 92px,transparent 93px 142px,rgba(69,144,190,.07) 143px 144px,transparent 145px 190px);
+    }
+    header{padding:22px max(20px,calc((100vw - 1400px)/2));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:18px;flex-wrap:wrap;background:rgba(13,23,40,.92);backdrop-filter:blur(12px)}
+    .brand{display:flex;align-items:center;gap:12px}.logo{width:42px;height:42px;border-radius:12px;background:linear-gradient(135deg,#1a9c92,#2468a9);box-shadow:0 0 24px rgba(36,166,171,.22);display:grid;place-items:center;font-size:22px;font-weight:800}
     h1{font-size:19px;margin:0 0 4px}.sub{color:var(--muted);font-size:12px}.status{font-size:12px;color:#7de0c6}
     main{max-width:1400px;margin:auto;padding:22px 20px 44px}
     .toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
@@ -24,7 +41,7 @@
     button{cursor:pointer;background:#167d78;border-color:#167d78;font-weight:700}button:hover{filter:brightness(1.12)}button:disabled{opacity:.65;cursor:wait}
     .updated{margin-left:auto;color:var(--muted);font-size:12px}
     .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
-    .card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px}
+    .card,.panel{background:linear-gradient(145deg,rgba(20,37,58,.96),rgba(14,27,44,.96));border:1px solid rgba(82,126,158,.22);border-radius:14px}
     .card{padding:16px}.label{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}.value{font-size:27px;font-weight:800;margin-top:9px}.hint{font-size:11px;color:var(--muted);margin-top:5px}
     .layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(300px,.9fr);gap:14px}.panel{padding:16px;min-width:0}
     .panel h2{font-size:15px;margin:0 0 12px}.map{height:560px;width:100%;border-radius:10px;overflow:hidden;background:#17243a;z-index:1}
@@ -109,12 +126,26 @@
     @media(max-width:760px){.outlook-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.outlook-hero{padding:14px}.outlook-hero h2{font-size:17px}.outlook-control select{min-width:128px}}
     @media(max-width:420px){.outlook-tiles{gap:7px}.outlook-tile{padding:10px}.outlook-tile strong{font-size:21px}.page-tab{padding:9px 12px}}
 
+
+    @keyframes outlookSpin{to{transform:rotate(360deg)}}
+    .outlook-spinner{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;vertical-align:-2px;animation:outlookSpin .75s linear infinite;margin-right:7px}
+    #frontOutlookGenerate:disabled{opacity:.58;cursor:not-allowed;filter:saturate(.65)}
+    #frontOutlookGenerate .outlook-spinner{flex:0 0 auto}
+
+
+    .header-right{display:flex;align-items:center;gap:16px}
+    .sound-toggle{display:inline-flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid rgba(91,165,190,.35);border-radius:999px;background:rgba(13,37,55,.82);color:#c8e9f3;font-size:11px;font-weight:700;cursor:pointer}
+    .sound-toggle:hover{background:rgba(24,75,94,.9);border-color:rgba(91,210,202,.65)}
+    .sound-toggle[aria-pressed="true"]{background:rgba(17,112,111,.28);border-color:#39b9ad;color:#8cf0df}
+    .sound-icon{font-size:16px;line-height:1}
+    @media(max-width:520px){.header-right{width:100%;justify-content:space-between}.sound-toggle{padding:7px 10px}}
+
   </style>
 </head>
 <body>
 <header>
-  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.10</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
-  <div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div>
+  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.13</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
+  <div class="header-right"><button id="ambientSoundToggle" class="sound-toggle" type="button" aria-pressed="false" title="Play subtle ambient background sound"><span class="sound-icon">♫</span><span class="sound-label">Sound off</span></button><div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div></div>
 </header>
 <main>
   <div class="toolbar">
@@ -138,7 +169,7 @@
       <div class="outlook-actions">
         <label class="outlook-control">Area<select id="frontOutlookScope" aria-label="Outlook geographic area"><option value="worldwide">Worldwide</option><option value="philippines">Philippines screening area</option></select></label>
         <label class="outlook-control">Period<select id="frontOutlookPeriod" aria-label="Outlook time period"><option value="7 days">Next 7 days</option><option value="30 days" selected>Next 30 days</option><option value="1 year">Next 1 year</option><option value="10 years">Next 10 years</option></select></label>
-        <button id="frontOutlookGenerate" type="button">Refresh outlook</button>
+        <button id="frontOutlookGenerate" type="button" disabled aria-disabled="true" title="Available after the worldwide M5+ catalog finishes downloading">Refresh outlook</button>
       </div></div>
     <div id="frontOutlookStatus" class="outlook-status">Preparing historical-rate outlook. If no data appears, open Catalog &amp; Research and download the worldwide M5+ catalog.</div>
     <div id="frontOutlookTiles" class="outlook-tiles">
@@ -287,7 +318,7 @@
 
 
   <section class="panel" id="aftershockAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.10 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.13 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
     <div class="pattern-grid" style="margin-top:12px">
       <label class="pattern-subpanel">Historical period<br><select id="aftershockYears"><option value="5">5 years</option><option value="10" selected>10 years</option><option value="20">20 years</option><option value="30">30 years</option></select></label>
       <label class="pattern-subpanel">Minimum magnitude<br><select id="aftershockMinMag"><option>3</option><option selected>3.5</option><option>4</option><option>4.5</option><option>5</option></select></label>
@@ -314,7 +345,7 @@
   </section>
 
   <section class="panel" id="historicalRateEstimatePanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.10 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.13 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
     <div id="historicalRateEstimateStatus" class="hint" style="margin:12px 0">Download the worldwide M5+ catalog first. The report uses that catalog and does not predict future earthquakes.</div>
     <div id="historicalRateEstimateStats" class="history-stats"></div>
     <h3 style="margin-top:14px">Worldwide and Philippines estimates</h3><div id="historicalRateEstimateTables" style="overflow:auto">No estimate report loaded.</div>
@@ -1062,6 +1093,7 @@
     const progress = $("globalCatalogProgress");
     const exportBtn = $("exportGlobalCatalog");
     if (data.status === "not_started") {
+      worldwideCatalogReady=false;setFrontOutlookButtonState("waiting");
       status.textContent = "Worldwide M5+ catalog is not loaded. Starting the automatic USGS catalog download…";
       progress.style.display = "block";
       progress.textContent = "Automatic first-time catalog download is starting. This may take several minutes.";
@@ -1072,6 +1104,7 @@
       return data;
     }
     if (data.status === "running") {
+      worldwideCatalogReady=false;setFrontOutlookButtonState("waiting");
       const p = data.progress || {};
       status.textContent = `Downloading worldwide M5.0+ catalog from USGS. ${p.completedPartitions || 0} of ${p.totalPartitions || 31} annual partitions completed; ${Number(p.uniqueEvents || 0).toLocaleString()} unique events collected.`;
       progress.style.display = "block";
@@ -1094,12 +1127,14 @@
       return data;
     }
     if (data.status === "error") {
+      worldwideCatalogReady=false;setFrontOutlookButtonState("error");
       status.textContent = `Catalog download failed: ${data.error || "Unknown error"}. You can retry the download.`;
       progress.style.display = "none";
       exportBtn.disabled = true;
       return data;
     }
     const s = data.summary || {};
+    worldwideCatalogReady=true;setFrontOutlookButtonState("ready");
     status.textContent = `Worldwide catalog completed on ${new Date(data.completedAt).toLocaleString()}. Source: USGS FDSN Event Web Service.`;
     progress.style.display = "none";
     $("globalCatalogStats").innerHTML = [
@@ -1309,6 +1344,22 @@
 
   let historicalRateMap=null;
   let historicalRateReportCache=null;
+  let worldwideCatalogReady=false;
+  function setFrontOutlookButtonState(state){
+    const btn=$("frontOutlookGenerate");
+    if(state==="loading"){
+      btn.disabled=true;btn.setAttribute("aria-disabled","true");
+      btn.innerHTML='<span class="outlook-spinner" aria-hidden="true"></span>Generating report…';
+      btn.title="Generating the historical-rate estimate report";
+    }else if(state==="ready"){
+      btn.disabled=false;btn.setAttribute("aria-disabled","false");
+      btn.textContent="Refresh outlook";btn.title="Generate the latest historical-rate estimate report";
+    }else{
+      btn.disabled=true;btn.setAttribute("aria-disabled","true");
+      btn.textContent=state==="error"?"Catalog download failed":"Waiting for worldwide catalog…";
+      btn.title=state==="error"?"Retry the worldwide M5+ catalog download":"Available after the worldwide M5+ catalog finishes downloading";
+    }
+  }
   function renderFrontOutlookCard(a){
     historicalRateReportCache=a;
     const scope=$("frontOutlookScope").value,period=$("frontOutlookPeriod").value;
@@ -1327,14 +1378,16 @@
   $("frontOutlookScope").addEventListener("change",()=>{if(historicalRateReportCache)renderFrontOutlookCard(historicalRateReportCache);});
   $("frontOutlookPeriod").addEventListener("change",()=>{if(historicalRateReportCache)renderFrontOutlookCard(historicalRateReportCache);});
   $("frontOutlookGenerate").addEventListener("click",async()=>{
+    if(!worldwideCatalogReady)return;
     const btn=$("frontOutlookGenerate");
-    btn.disabled=true;btn.textContent="Generating report…";
+    setFrontOutlookButtonState("loading");
     activateDashboardTab("outlook");
     const completed=await runHistoricalRateEstimateReport();
-    btn.disabled=false;btn.textContent=completed?"Outlook refreshed":"Retry report";
+    setFrontOutlookButtonState(worldwideCatalogReady?"ready":"waiting");
     if(completed){
       $("historicalRateEstimatePanel").scrollIntoView({behavior:"smooth",block:"start"});
-      setTimeout(()=>{btn.textContent="Refresh outlook";},2200);
+    }else{
+      $("frontOutlookStatus").textContent="The estimate report could not be generated. Check the catalog status and try again.";
     }
   });
   $("frontOutlookDetails").addEventListener("click",()=>activateDashboardTab("outlook"));
@@ -1465,6 +1518,55 @@ async function runOutboundNetworkDiagnostics(){
  }catch(error){alert("Network diagnostic failed: "+error.message);}finally{if(button){button.disabled=false;button.textContent="Test general HTTPS connectivity";}}
 }
 document.getElementById("runOutboundDiagnostics")?.addEventListener("click",runOutboundNetworkDiagnostics);
+</script>
+<script>
+
+  // Optional, low-volume ambient sound. Browsers require a user gesture before audio can play.
+  (() => {
+    const button = document.getElementById("ambientSoundToggle");
+    if (!button) return;
+    let audioContext = null, master = null, oscillators = [], playing = false;
+
+    function createAmbient() {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) throw new Error("Ambient audio is not supported by this browser.");
+      audioContext = audioContext || new AudioContextClass();
+      master = audioContext.createGain();
+      master.gain.value = 0;
+      master.connect(audioContext.destination);
+      [
+        {f:55,g:.16,t:"sine"},{f:82.41,g:.075,t:"sine"},
+        {f:110,g:.035,t:"triangle"},{f:164.81,g:.018,t:"sine"}
+      ].forEach(v => {
+        const osc=audioContext.createOscillator(), gain=audioContext.createGain(), filter=audioContext.createBiquadFilter();
+        osc.type=v.t;osc.frequency.value=v.f;filter.type="lowpass";filter.frequency.value=420;gain.gain.value=v.g;
+        osc.connect(filter);filter.connect(gain);gain.connect(master);osc.start();oscillators.push(osc);
+      });
+      const lfo=audioContext.createOscillator(), lfoGain=audioContext.createGain();
+      lfo.frequency.value=.08;lfoGain.gain.value=.012;lfo.connect(lfoGain);lfoGain.connect(master.gain);lfo.start();oscillators.push(lfo);
+    }
+    async function toggle(next) {
+      if(next===playing)return;
+      if(next){
+        try{
+          if(!audioContext)createAmbient();
+          if(audioContext.state==="suspended")await audioContext.resume();
+          master.gain.cancelScheduledValues(audioContext.currentTime);
+          master.gain.setTargetAtTime(.045,audioContext.currentTime,1.1);
+          playing=true;button.setAttribute("aria-pressed","true");
+          button.querySelector(".sound-label").textContent="Sound on";button.title="Turn ambient background sound off";
+        }catch(e){button.querySelector(".sound-label").textContent="Audio unavailable";button.title=e.message;}
+      }else{
+        if(audioContext&&master){master.gain.cancelScheduledValues(audioContext.currentTime);master.gain.setTargetAtTime(0,audioContext.currentTime,.25);}
+        playing=false;button.setAttribute("aria-pressed","false");
+        button.querySelector(".sound-label").textContent="Sound off";button.title="Play subtle ambient background sound";
+      }
+    }
+    button.addEventListener("click",()=>toggle(!playing));
+    document.addEventListener("visibilitychange",()=>{if(!audioContext)return;if(document.hidden&&playing)audioContext.suspend();else if(!document.hidden&&playing)audioContext.resume();});
+    window.addEventListener("pagehide",()=>{if(audioContext)audioContext.close();});
+  })();
+
 </script>
 </body>
 </html>
