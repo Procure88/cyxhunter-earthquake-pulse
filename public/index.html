@@ -26,6 +26,11 @@
         linear-gradient(145deg,#081321 0%,#0b1728 48%,#091625 100%);
       background-attachment:fixed;
     }
+    body:before{
+      content:"";position:fixed;inset:0;z-index:-2;pointer-events:none;
+      background:linear-gradient(rgba(4,13,26,.72),rgba(4,13,26,.84)),url('/assets/cyxhunter-earthquake-bg.png') center center/cover no-repeat;
+      opacity:.72;
+    }
     body:after{
       content:"";position:fixed;inset:0;pointer-events:none;z-index:-1;opacity:.22;
       background:
@@ -1519,52 +1524,51 @@ async function runOutboundNetworkDiagnostics(){
 }
 document.getElementById("runOutboundDiagnostics")?.addEventListener("click",runOutboundNetworkDiagnostics);
 </script>
+<audio id="ambientSoundtrack" preload="metadata" loop src="/assets/cyxhunter_seismic_ambient_v2.wav"></audio>
 <script>
 
-  // Optional, low-volume ambient sound. Browsers require a user gesture before audio can play.
+  // Optional background soundtrack. Playback starts only after the visitor clicks Sound On.
   (() => {
     const button = document.getElementById("ambientSoundToggle");
-    if (!button) return;
-    let audioContext = null, master = null, oscillators = [], playing = false;
+    const audio = document.getElementById("ambientSoundtrack");
+    if (!button || !audio) return;
+    audio.loop = true;
+    audio.volume = 0.5; // requested 50% volume
+    let playing = false;
 
-    function createAmbient() {
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContextClass) throw new Error("Ambient audio is not supported by this browser.");
-      audioContext = audioContext || new AudioContextClass();
-      master = audioContext.createGain();
-      master.gain.value = 0;
-      master.connect(audioContext.destination);
-      [
-        {f:55,g:.16,t:"sine"},{f:82.41,g:.075,t:"sine"},
-        {f:110,g:.035,t:"triangle"},{f:164.81,g:.018,t:"sine"}
-      ].forEach(v => {
-        const osc=audioContext.createOscillator(), gain=audioContext.createGain(), filter=audioContext.createBiquadFilter();
-        osc.type=v.t;osc.frequency.value=v.f;filter.type="lowpass";filter.frequency.value=420;gain.gain.value=v.g;
-        osc.connect(filter);filter.connect(gain);gain.connect(master);osc.start();oscillators.push(osc);
-      });
-      const lfo=audioContext.createOscillator(), lfoGain=audioContext.createGain();
-      lfo.frequency.value=.08;lfoGain.gain.value=.012;lfo.connect(lfoGain);lfoGain.connect(master.gain);lfo.start();oscillators.push(lfo);
-    }
     async function toggle(next) {
-      if(next===playing)return;
-      if(next){
-        try{
-          if(!audioContext)createAmbient();
-          if(audioContext.state==="suspended")await audioContext.resume();
-          master.gain.cancelScheduledValues(audioContext.currentTime);
-          master.gain.setTargetAtTime(.045,audioContext.currentTime,1.1);
-          playing=true;button.setAttribute("aria-pressed","true");
-          button.querySelector(".sound-label").textContent="Sound on";button.title="Turn ambient background sound off";
-        }catch(e){button.querySelector(".sound-label").textContent="Audio unavailable";button.title=e.message;}
-      }else{
-        if(audioContext&&master){master.gain.cancelScheduledValues(audioContext.currentTime);master.gain.setTargetAtTime(0,audioContext.currentTime,.25);}
-        playing=false;button.setAttribute("aria-pressed","false");
-        button.querySelector(".sound-label").textContent="Sound off";button.title="Play subtle ambient background sound";
+      if (next === playing) return;
+      const label = button.querySelector(".sound-label");
+      if (next) {
+        try {
+          audio.volume = 0.5;
+          await audio.play();
+          playing = true;
+          button.setAttribute("aria-pressed", "true");
+          label.textContent = "Sound on";
+          button.title = "Turn ambient background sound off (50% volume)";
+        } catch (error) {
+          playing = false;
+          button.setAttribute("aria-pressed", "false");
+          label.textContent = "Audio unavailable";
+          button.title = "Audio could not play: " + error.message;
+        }
+      } else {
+        audio.pause();
+        audio.currentTime = 0;
+        playing = false;
+        button.setAttribute("aria-pressed", "false");
+        label.textContent = "Sound off";
+        button.title = "Play ambient background sound at 50% volume";
       }
     }
-    button.addEventListener("click",()=>toggle(!playing));
-    document.addEventListener("visibilitychange",()=>{if(!audioContext)return;if(document.hidden&&playing)audioContext.suspend();else if(!document.hidden&&playing)audioContext.resume();});
-    window.addEventListener("pagehide",()=>{if(audioContext)audioContext.close();});
+
+    button.addEventListener("click", () => toggle(!playing));
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden && playing) audio.pause();
+      else if (!document.hidden && playing) audio.play().catch(() => {});
+    });
+    audio.addEventListener("ended", () => { if (audio.loop) audio.currentTime = 0; });
   })();
 
 </script>
