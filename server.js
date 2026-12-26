@@ -2024,7 +2024,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.5.7",
+    version: "2.5.8",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2057,7 +2057,8 @@ app.get("/api/health", (_req, res) => {
       "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations",
       "V2.5.7 report scope clarification, geographic overlays and probability interpretation; retains V2.5.6 aftershock data-quality flags for extreme depth, magnitude-order anomalies and unstable fits" ,
-      "Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate estimate report with explicit geographic scope definitions, bounding-box coordinates, probability display guidance and sampling-interval caveats"
+      "Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate estimate report with explicit geographic scope definitions, bounding-box coordinates, probability display guidance and sampling-interval caveats",
+      "V2.5.8 front-page historical-rate outlook card and tabbed dashboard navigation"
     ]
   });
 });
