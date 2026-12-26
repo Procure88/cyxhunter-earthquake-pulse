@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.5.9</title>
+  <title>Cyxhunter Earthquake Pulse V2.5.10</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -113,7 +113,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.9</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
+  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.10</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
   <div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div>
 </header>
 <main>
@@ -287,7 +287,7 @@
 
 
   <section class="panel" id="aftershockAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.9 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.10 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
     <div class="pattern-grid" style="margin-top:12px">
       <label class="pattern-subpanel">Historical period<br><select id="aftershockYears"><option value="5">5 years</option><option value="10" selected>10 years</option><option value="20">20 years</option><option value="30">30 years</option></select></label>
       <label class="pattern-subpanel">Minimum magnitude<br><select id="aftershockMinMag"><option>3</option><option selected>3.5</option><option>4</option><option>4.5</option><option>5</option></select></label>
@@ -314,7 +314,7 @@
   </section>
 
   <section class="panel" id="historicalRateEstimatePanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.9 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.10 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
     <div id="historicalRateEstimateStatus" class="hint" style="margin:12px 0">Download the worldwide M5+ catalog first. The report uses that catalog and does not predict future earthquakes.</div>
     <div id="historicalRateEstimateStats" class="history-stats"></div>
     <h3 style="margin-top:14px">Worldwide and Philippines estimates</h3><div id="historicalRateEstimateTables" style="overflow:auto">No estimate report loaded.</div>
@@ -1052,6 +1052,7 @@
 
 
   let globalCatalogPoll = null;
+  let globalCatalogAutoStartAttempted = false;
   let globalRegionalAnalysisData = null;
   let autoLoadedHistoricalRateReport=false;
   async function refreshGlobalCatalogStatus() {
@@ -1061,15 +1062,35 @@
     const progress = $("globalCatalogProgress");
     const exportBtn = $("exportGlobalCatalog");
     if (data.status === "not_started") {
-      status.textContent = data.message;
-      progress.style.display = "none";
+      status.textContent = "Worldwide M5+ catalog is not loaded. Starting the automatic USGS catalog download…";
+      progress.style.display = "block";
+      progress.textContent = "Automatic first-time catalog download is starting. This may take several minutes.";
+      if (!globalCatalogAutoStartAttempted) {
+        globalCatalogAutoStartAttempted = true;
+        setTimeout(() => startGlobalCatalog(), 0);
+      }
       return data;
     }
     if (data.status === "running") {
       const p = data.progress || {};
       status.textContent = `Downloading worldwide M5.0+ catalog from USGS. ${p.completedPartitions || 0} of ${p.totalPartitions || 31} annual partitions completed; ${Number(p.uniqueEvents || 0).toLocaleString()} unique events collected.`;
       progress.style.display = "block";
-      progress.textContent = `Progress: ${p.percent || 0}% · Current partition: ${p.partition || "Preparing"} · Events in partition: ${Number(p.partitionEvents || 0).toLocaleString()}. Keep this page open to monitor progress.`;
+      progress.textContent = `Progress: ${p.percent || 0}% · Current partition: ${p.partition || "Preparing"} · Events in partition: ${Number(p.partitionEvents || 0).toLocaleString()}. The catalog download continues on the server; you may navigate between dashboard tabs.`;
+      if (!globalCatalogPoll) {
+        const btn = $("startGlobalCatalog");
+        globalCatalogPoll = setInterval(async () => {
+          try {
+            const latest = await refreshGlobalCatalogStatus();
+            if (["completed", "error"].includes(latest.status)) {
+              clearInterval(globalCatalogPoll); globalCatalogPoll = null;
+              btn.disabled = false;
+              btn.textContent = latest.status === "completed" ? "Download worldwide M5+ catalog again" : "Retry worldwide M5+ catalog download";
+            }
+          } catch (error) {
+            $("globalCatalogStatus").textContent = `Status check failed: ${error.message}`;
+          }
+        }, 2500);
+      }
       return data;
     }
     if (data.status === "error") {
@@ -1094,7 +1115,8 @@
   }
   async function startGlobalCatalog() {
     const btn = $("startGlobalCatalog");
-    btn.disabled = true; btn.textContent = "Starting…";
+    if (btn.disabled) return;
+    btn.disabled = true; btn.textContent = "Starting automatically…";
     try {
       const response = await fetch("/api/global/catalog/start", { method: "POST" });
       const data = await response.json();
