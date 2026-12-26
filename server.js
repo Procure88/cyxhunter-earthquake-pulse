@@ -1976,7 +1976,7 @@ app.get("/api/global/catalog/regional-recurrence", (_req,res)=>{
 });
 
 
-// V2.5.6 HISTORICAL-RATE ESTIMATE REPORT (not an earthquake forecast).
+// V2.5.7 HISTORICAL-RATE REPORT CLARITY (retains V2.5.6 calculations; not an earthquake forecast).
 function buildHistoricalRateEstimateReport(features) {
   const valid=(features||[]).filter(f=>Number.isFinite(Number(f?.properties?.mag)) && Number.isFinite(Number(f?.properties?.time)) && Array.isArray(f?.geometry?.coordinates) && Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])));
   if(!valid.length) throw new Error("The worldwide catalog contains no usable event records.");
@@ -1986,6 +1986,10 @@ function buildHistoricalRateEstimateReport(features) {
   const thresholds=[5,6,7,8], windows=[{label:"7 days",days:7},{label:"30 days",days:30},{label:"1 year",days:365.2425},{label:"10 years",days:3652.425}];
   const phBounds=REGIONS.philippines;
   const inPhilippines=f=>{const c=f.geometry.coordinates,lon=Number(c[0]),lat=Number(c[1]);return lat>=phBounds.minlatitude&&lat<=phBounds.maxlatitude&&lon>=phBounds.minlongitude&&lon<=phBounds.maxlongitude;};
+  const geographicScopes={
+    philippinesBoundingBox:{name:"Philippines broad bounding-box screening area",south:phBounds.minlatitude,north:phBounds.maxlatitude,west:phBounds.minlongitude,east:phBounds.maxlongitude,definition:"Catalog epicenters inside 4.5–21.5°N and 116–127°E. This is a broad rectangle, not the national coastline or an official seismic source zone."},
+    philippinesAndNearby:{name:"Philippines & nearby provisional regional box",south:0,north:25,west:115,east:135,definition:"Catalog epicenters inside 0–25°N and 115–135°E. This wider box includes offshore areas and neighboring parts of the region; it is a separate screening group, not a Philippines-only count."}
+  };
   const definitions=[
     {name:"Philippines (bounding-box screening area)",classification:"philippines_bounding_box",lat:13.0,lon:121.5,filter:inPhilippines},
     ...PROVISIONAL_SEISMIC_REGIONS.map(r=>({name:r.name,classification:"provisional_rectangular_screening_region",lat:({"Philippines & nearby":[12.5,125],"Japan-Kuril":[40,150],"Indonesia-Sunda":[-4,112],"Tonga-Kermadec":[-25,-175],"Alaska-Aleutian":[55,-155],"Central America-Caribbean":[18,-85],"South America-Andes":[-20,-72],"Mediterranean-Alpine":[39,18],"Himalaya-Tibet":[32,85],"Mid-Atlantic Ridge":[0,-25]})[r.name][0],lon:({"Philippines & nearby":[12.5,125],"Japan-Kuril":[40,150],"Indonesia-Sunda":[-4,112],"Tonga-Kermadec":[-25,-175],"Alaska-Aleutian":[55,-155],"Central America-Caribbean":[18,-85],"South America-Andes":[-20,-72],"Mediterranean-Alpine":[39,18],"Himalaya-Tibet":[32,85],"Mid-Atlantic Ridge":[0,-25]})[r.name][1],filter:f=>classifyProvisionalRegion(f)===r.name})),
@@ -2005,7 +2009,7 @@ function buildHistoricalRateEstimateReport(features) {
   const philippines=thresholds.map(t=>estimate(philippinesRows,t));
   const regions=definitions.map(d=>{const rows=valid.filter(d.filter);return {name:d.name,classification:d.classification,center:{lat:d.lat,lon:d.lon},eventCount:rows.length,estimates:thresholds.map(t=>estimate(rows,t))};});
   const rankedByThreshold=thresholds.map(t=>({threshold:t,regions:regions.filter(r=>r.classification!=="residual_unassigned_group").map(r=>({name:r.name,classification:r.classification,center:r.center,count:r.estimates.find(e=>e.threshold===t).count,annualRate:r.estimates.find(e=>e.threshold===t).annualRate})).sort((a,b)=>b.annualRate-a.annualRate).slice(0,5)}));
-  return {generatedAt:new Date().toISOString(),source:"USGS FDSN Event Web Service",catalog:{records:valid.length,start:new Date(start).toISOString(),end:new Date(end).toISOString(),exposureYears:Number(exposureYears.toFixed(3)),downloadThreshold:"M5.0+",magnitudeScales:"USGS reported magnitude values; mixed scales are not converted"},thresholds,windows,worldwide,philippines,philippinesBoundingBox:phBounds,regions,rankedByThreshold,method:"For each magnitude threshold and geographic screening area, the historical annual rate is the number of catalog events divided by the catalog's elapsed exposure years. Expected counts are rate multiplied by the requested window; the Poisson probability of at least one event is 1 − exp(−expected count). Approximate 95% ranges reflect count-sampling uncertainty only.",limitations:["This is a retrospective historical-rate illustration, not a prediction, forecast, warning, or estimate of a specific future epicenter.","The worldwide catalog is downloaded at M5.0+, so M5+ through M8+ are represented; events below M5 are not available in this catalog.","Reported magnitude scales are mixed and are not converted to a common scale. Results are conditional on the USGS reported magnitude values.","Poisson estimates assume a stationary rate and independent events. Earthquake clustering, changing detection capability, catalog revisions and time-varying seismicity violate or weaken these assumptions.","Approximate 95% ranges are sampling illustrations only; they do not include magnitude uncertainty, catalog completeness, tectonic-source uncertainty, or model uncertainty.","The Philippines estimate uses a broad rectangular bounding box (4.5–21.5°N, 116–127°E), not the exact national coastline or official source zones.","Named global regions are provisional rectangular screening areas that can overlap conceptually and are not official tectonic source zones. The residual group is not a defined region.","Regional ranking shows where historical catalog events were concentrated in these broad screening boxes; it does not identify where a future earthquake will happen.","The global catalog is stored in server memory and must be downloaded again after a Render restart or redeploy."]};
+  return {generatedAt:new Date().toISOString(),source:"USGS FDSN Event Web Service",catalog:{records:valid.length,start:new Date(start).toISOString(),end:new Date(end).toISOString(),exposureYears:Number(exposureYears.toFixed(3)),downloadThreshold:"M5.0+",magnitudeScales:"USGS reported magnitude values; mixed scales are not converted"},thresholds,windows,worldwide,philippines,philippinesBoundingBox:phBounds,geographicScopes,regions,rankedByThreshold,method:"For each magnitude threshold and geographic screening area, the historical annual rate is the number of catalog events divided by the catalog's elapsed exposure years. Expected counts are rate multiplied by the requested window; the Poisson probability of at least one event is 1 − exp(−expected count). The displayed 95% ranges use an approximate normal/Wald-style count interval (with a zero-count upper bound) and reflect count-sampling uncertainty only.",limitations:["This is a retrospective historical-rate illustration, not a prediction, forecast, warning, or estimate of a specific future epicenter.","The worldwide catalog is downloaded at M5.0+, so M5+ through M8+ are represented; events below M5 are not available in this catalog.","Reported magnitude scales are mixed and are not converted to a common scale. Results are conditional on the USGS reported magnitude values.","Poisson estimates assume a stationary rate and independent events. Earthquake clustering, changing detection capability, catalog revisions and time-varying seismicity violate or weaken these assumptions.","Approximate 95% ranges are sampling illustrations only; they do not include magnitude uncertainty, catalog completeness, tectonic-source uncertainty, or model uncertainty.","The main Philippines estimate uses the broad rectangle 4.5–21.5°N, 116–127°E. It is not the exact national coastline or an official source zone.","The separate Philippines & nearby regional ranking uses a wider rectangle 0–25°N, 115–135°E. Its counts include a larger offshore/neighboring area and must not be compared as if it were the same Philippines-only population.","The named regional boxes are provisional and are assigned by priority-order classification; they may overlap geographically as rectangles, but each event is assigned to only the first matching region in the ranking dataset. Regional counts are therefore not additive; the residual group is not a defined region.","A zero observed count means no qualifying event was present in this catalog and screening area during the exposure period. It does not mean zero hazard; the upper sampling interval remains nonzero.","A displayed probability rounded to 100% is a rounded Poisson baseline value, not certainty. Expected counts are long-run averages, not guaranteed event counts.","Regional ranking shows where historical catalog events were concentrated in these broad screening boxes; it does not identify where a future earthquake will happen.","The global catalog is stored in server memory and must be downloaded again after a Render restart or redeploy."]};
 }
 app.get("/api/global/catalog/historical-rate-estimates",(_req,res)=>{
   if(!globalCatalogJob||globalCatalogJob.status!=="completed"||!Array.isArray(globalCatalogJob.features)) return res.status(409).json({ok:false,error:"Download the worldwide M5+ catalog in this Render session first, then run the historical-rate estimate report."});
@@ -2020,7 +2024,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.5.6",
+    version: "2.5.7",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2052,8 +2056,8 @@ app.get("/api/health", (_req, res) => {
       "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
       "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations",
-      "V2.5.6 aftershock data-quality flags for extreme depth, magnitude-order anomalies and unstable fits" ,
-      "Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate estimate report for 7-day, 30-day, 1-year and 10-year windows, with provisional regional activity mapping and uncertainty ranges"
+      "V2.5.7 report scope clarification, geographic overlays and probability interpretation; retains V2.5.6 aftershock data-quality flags for extreme depth, magnitude-order anomalies and unstable fits" ,
+      "Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate estimate report with explicit geographic scope definitions, bounding-box coordinates, probability display guidance and sampling-interval caveats"
     ]
   });
 });
@@ -3072,6 +3076,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.5.6 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.5.7 running on port ${PORT}`
   );
 });
