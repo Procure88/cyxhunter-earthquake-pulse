@@ -1975,6 +1975,43 @@ app.get("/api/global/catalog/regional-recurrence", (_req,res)=>{
   catch(error) { res.status(500).json({ok:false,error:error.message||"Regional recurrence analysis failed."}); }
 });
 
+
+// V2.5.6 HISTORICAL-RATE ESTIMATE REPORT (not an earthquake forecast).
+function buildHistoricalRateEstimateReport(features) {
+  const valid=(features||[]).filter(f=>Number.isFinite(Number(f?.properties?.mag)) && Number.isFinite(Number(f?.properties?.time)) && Array.isArray(f?.geometry?.coordinates) && Number.isFinite(Number(f.geometry.coordinates[0])) && Number.isFinite(Number(f.geometry.coordinates[1])));
+  if(!valid.length) throw new Error("The worldwide catalog contains no usable event records.");
+  const times=valid.map(f=>Number(f.properties.time));
+  const start=Math.min(...times), end=Math.max(...times);
+  const exposureYears=Math.max((end-start)/31557600000,0.01);
+  const thresholds=[5,6,7,8], windows=[{label:"7 days",days:7},{label:"30 days",days:30},{label:"1 year",days:365.2425},{label:"10 years",days:3652.425}];
+  const phBounds=REGIONS.philippines;
+  const inPhilippines=f=>{const c=f.geometry.coordinates,lon=Number(c[0]),lat=Number(c[1]);return lat>=phBounds.minlatitude&&lat<=phBounds.maxlatitude&&lon>=phBounds.minlongitude&&lon<=phBounds.maxlongitude;};
+  const definitions=[
+    {name:"Philippines (bounding-box screening area)",classification:"philippines_bounding_box",lat:13.0,lon:121.5,filter:inPhilippines},
+    ...PROVISIONAL_SEISMIC_REGIONS.map(r=>({name:r.name,classification:"provisional_rectangular_screening_region",lat:({"Philippines & nearby":[12.5,125],"Japan-Kuril":[40,150],"Indonesia-Sunda":[-4,112],"Tonga-Kermadec":[-25,-175],"Alaska-Aleutian":[55,-155],"Central America-Caribbean":[18,-85],"South America-Andes":[-20,-72],"Mediterranean-Alpine":[39,18],"Himalaya-Tibet":[32,85],"Mid-Atlantic Ridge":[0,-25]})[r.name][0],lon:({"Philippines & nearby":[12.5,125],"Japan-Kuril":[40,150],"Indonesia-Sunda":[-4,112],"Tonga-Kermadec":[-25,-175],"Alaska-Aleutian":[55,-155],"Central America-Caribbean":[18,-85],"South America-Andes":[-20,-72],"Mediterranean-Alpine":[39,18],"Himalaya-Tibet":[32,85],"Mid-Atlantic Ridge":[0,-25]})[r.name][1],filter:f=>classifyProvisionalRegion(f)===r.name})),
+    {name:"Other / unassigned",classification:"residual_unassigned_group",lat:0,lon:0,filter:f=>classifyProvisionalRegion(f)==="Other / unassigned"}
+  ];
+  const estimate=(rows,threshold)=>{
+    const count=rows.filter(f=>Number(f.properties.mag)>=threshold).length;
+    const rate=count/exposureYears;
+    // Approximate 95% Poisson count limits; use the standard zero-count upper bound.
+    const lowCount=count===0?0:Math.max(0,count-1.96*Math.sqrt(count));
+    const highCount=count===0?3.69:count+1.96*Math.sqrt(count)+0.5;
+    const windowsOut=windows.map(w=>{const t=w.days/365.2425,expected=rate*t,lo=lowCount/exposureYears*t,hi=highCount/exposureYears*t;return {label:w.label,days:w.days,expectedEvents:Number(expected.toFixed(3)),approximateCountRange95:[Number(lo.toFixed(3)),Number(hi.toFixed(3))],probabilityAtLeastOnePercent:Number(((1-Math.exp(-expected))*100).toFixed(3)),approximateProbabilityRange95Percent:[Number(((1-Math.exp(-lo))*100).toFixed(3)),Number(((1-Math.exp(-hi))*100).toFixed(3))]};});
+    return {threshold,count,annualRate:Number(rate.toFixed(4)),windows:windowsOut,sampleStatus:count>=30?"larger_historical_sample":count>0?"small_sample_caution":"zero_observed_events"};
+  };
+  const worldwide=thresholds.map(t=>estimate(valid,t));
+  const philippinesRows=valid.filter(inPhilippines);
+  const philippines=thresholds.map(t=>estimate(philippinesRows,t));
+  const regions=definitions.map(d=>{const rows=valid.filter(d.filter);return {name:d.name,classification:d.classification,center:{lat:d.lat,lon:d.lon},eventCount:rows.length,estimates:thresholds.map(t=>estimate(rows,t))};});
+  const rankedByThreshold=thresholds.map(t=>({threshold:t,regions:regions.filter(r=>r.classification!=="residual_unassigned_group").map(r=>({name:r.name,classification:r.classification,center:r.center,count:r.estimates.find(e=>e.threshold===t).count,annualRate:r.estimates.find(e=>e.threshold===t).annualRate})).sort((a,b)=>b.annualRate-a.annualRate).slice(0,5)}));
+  return {generatedAt:new Date().toISOString(),source:"USGS FDSN Event Web Service",catalog:{records:valid.length,start:new Date(start).toISOString(),end:new Date(end).toISOString(),exposureYears:Number(exposureYears.toFixed(3)),downloadThreshold:"M5.0+",magnitudeScales:"USGS reported magnitude values; mixed scales are not converted"},thresholds,windows,worldwide,philippines,philippinesBoundingBox:phBounds,regions,rankedByThreshold,method:"For each magnitude threshold and geographic screening area, the historical annual rate is the number of catalog events divided by the catalog's elapsed exposure years. Expected counts are rate multiplied by the requested window; the Poisson probability of at least one event is 1 − exp(−expected count). Approximate 95% ranges reflect count-sampling uncertainty only.",limitations:["This is a retrospective historical-rate illustration, not a prediction, forecast, warning, or estimate of a specific future epicenter.","The worldwide catalog is downloaded at M5.0+, so M5+ through M8+ are represented; events below M5 are not available in this catalog.","Reported magnitude scales are mixed and are not converted to a common scale. Results are conditional on the USGS reported magnitude values.","Poisson estimates assume a stationary rate and independent events. Earthquake clustering, changing detection capability, catalog revisions and time-varying seismicity violate or weaken these assumptions.","Approximate 95% ranges are sampling illustrations only; they do not include magnitude uncertainty, catalog completeness, tectonic-source uncertainty, or model uncertainty.","The Philippines estimate uses a broad rectangular bounding box (4.5–21.5°N, 116–127°E), not the exact national coastline or official source zones.","Named global regions are provisional rectangular screening areas that can overlap conceptually and are not official tectonic source zones. The residual group is not a defined region.","Regional ranking shows where historical catalog events were concentrated in these broad screening boxes; it does not identify where a future earthquake will happen.","The global catalog is stored in server memory and must be downloaded again after a Render restart or redeploy."]};
+}
+app.get("/api/global/catalog/historical-rate-estimates",(_req,res)=>{
+  if(!globalCatalogJob||globalCatalogJob.status!=="completed"||!Array.isArray(globalCatalogJob.features)) return res.status(409).json({ok:false,error:"Download the worldwide M5+ catalog in this Render session first, then run the historical-rate estimate report."});
+  try {res.json({ok:true,analysis:buildHistoricalRateEstimateReport(globalCatalogJob.features)});} catch(error){res.status(500).json({ok:false,error:error.message||"Historical-rate estimate report failed."});}
+});
+
 // ==========================================
 // API: HEALTH CHECK
 // ==========================================
@@ -1983,7 +2020,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.5.5",
+    version: "2.5.6",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2015,7 +2052,8 @@ app.get("/api/health", (_req, res) => {
       "General outbound HTTPS connectivity diagnostics for USGS and PHIVOLCS with IPv4/IPv6 comparison",
       "Pinned-IPv4 ArcGIS diagnostics separating host, service root, metadata, layer and feature-count stages",
       "Regional M5+, M6+, and M7+ historical recurrence screening with Poisson illustrations",
-      "V2.5.5 clearer parent/related time direction, expanded depth-outlier percentages, relationship summaries and explicit unstable-fit presentation"
+      "V2.5.6 aftershock data-quality flags for extreme depth, magnitude-order anomalies and unstable fits" ,
+      "Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate estimate report for 7-day, 30-day, 1-year and 10-year windows, with provisional regional activity mapping and uncertainty ranges"
     ]
   });
 });
@@ -2538,18 +2576,28 @@ app.get("/api/history/aftershock-analysis", async (req,res)=>{
     const associationWindowDays=validSequenceDays(req.query.windowDays);
     const observationDays=[7,14,30,60].includes(Number(req.query.observationDays))?Number(req.query.observationDays):30;
     const minAftershocks=[3,5,10].includes(Number(req.query.minAftershocks))?Number(req.query.minAftershocks):5;
-    const key=`aftershock-screen-v255:${years}:${minmag}:${radiusKm}:${associationWindowDays}:${observationDays}:${minAftershocks}`;
+    const key=`aftershock-screen-v256:${years}:${minmag}:${radiusKm}:${associationWindowDays}:${observationDays}:${minAftershocks}`;
     const cached=getCached(key);
     if(cached) return res.json({...cached,cached:true});
     const end=new Date(),start=new Date(end);start.setUTCFullYear(start.getUTCFullYear()-years);
     const result=await fetchCatalog({start,end,minmag,region:"philippines",limit:20000,timeoutMs:60000});
     const built=buildAftershockCandidates(result.data.features,radiusKm,associationWindowDays,observationDays,minAftershocks,end.getTime());
     const sequences=built.sequences;
+    for (const sequence of sequences) {
+      const flags=[];
+      const mainDepth=Number(sequence.mainshock?.depthKm);
+      if (Number.isFinite(mainDepth) && (mainDepth < 0 || mainDepth > 300)) flags.push("Mainshock depth exceeds 300 km (deep-focus event); inspect depth and avoid assuming shallow-sequence comparability.");
+      if (Number.isFinite(Number(sequence.associationDiagnostics?.maxSubsequentMagnitude)) && Number(sequence.associationDiagnostics.maxSubsequentMagnitude) > Number(sequence.mainshock?.magnitude)) flags.push("A subsequent assigned event is larger than the selected candidate mainshock; candidate-mainshock selection may be questionable.");
+      if (Number(sequence.associationDiagnostics?.depthOutlierPercentOver50Km || 0) >= 20) flags.push("At least 20% of assigned events differ in depth by more than 50 km; association quality requires review.");
+      if (sequence.fit?.boundaryLimited) flags.push("Omori fit is boundary-limited; do not interpret its parameters or model preference.");
+      sequence.qualityFlags=flags;
+      sequence.qualityClass=flags.some(x=>x.includes("larger than" ) || x.includes("exceeds 300 km")) ? "low_screening_support" : flags.length ? "review_recommended" : sequence.associationScreeningGrade==="higher" ? "stronger_screening_match" : "review_recommended";
+    }
     const fitReady=sequences.filter(s=>["omori_preferred","constant_rate_preferred","no_clear_model_preference","boundary_limited"].includes(s.fit.status)).length;
     const incomplete=sequences.filter(s=>s.fit.status==="incomplete_observation").length;
     const boundaryLimited=sequences.filter(s=>s.fit.boundaryLimited).length;
-    const payload={ok:true,version:"2.5.5",source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,radiusKm,associationWindowDays,observationDays,minimumAftershocks:minAftershocks,candidateMainshockCount:built.candidateMainshockCount,candidateSequenceCount:built.totalCandidateSequenceCount,returnedSequenceCount:built.returnedSequenceCount,uniqueAssignedAftershockEvents:built.uniqueAssignedAftershockEvents,uniqueAssignedAftershockEventsAllCandidateMainshocks:built.uniqueAssignedAftershockEventsAllCandidateMainshocks,overlappingCandidateAssignments:built.overlappingCandidateAssignments,exclusiveAssignment:built.exclusiveAssignment,fitReadySequenceCount:fitReady,incompleteObservationCount:incomplete,boundaryLimitedFitCount:boundaryLimited,associationScreeningGrades:{higher:sequences.filter(s=>s.associationScreeningGrade==="higher").length,moderate:sequences.filter(s=>s.associationScreeningGrade==="moderate").length,lower:sequences.filter(s=>s.associationScreeningGrade==="lower").length},possibleParentRelationshipCount:built.possibleParentRelationshipCount,possibleParentLinkCount:built.possibleParentLinkCount,relatedCandidateRelationshipCount:built.relatedCandidateRelationshipCount,relatedCandidateSequenceCount:built.relatedCandidateSequenceCount,depthOutlierSequenceCount:built.depthOutlierSequenceCount,sequences,
-      method:`Retrospective screening: candidate mainshocks are local magnitude maxima within ${associationWindowDays} days before/after and ${radiusKm} km. Subsequent events within ${observationDays} days and ${radiusKm} km are assigned exclusively to one eligible candidate using the smallest normalized space-time score (distance/radius + elapsed time/follow-up); candidate-mainshock events are reserved and are not reassigned as aftershocks. Each candidate receives a heuristic association screening score (0–100), not a probability or statistical confidence value. The weighted components are event support 20%, temporal coverage 15%, spatial concentration 25%, depth similarity 20%, mainshock magnitude dominance 10% and fit stability 10%; grades are higher (75–100), moderate (55–74) and lower (0–54). Depth diagnostics compare each assigned event with the candidate mainshock. Only complete follow-ups are eligible for exploratory modified Omori rate n(t)=K/(t+c)^p versus constant-rate Poisson comparison using AIC. V2.5.5 reports possible parent/related candidate-mainshock links with explicit before/after direction, depth-outlier counts and percentages, and clearer warnings for unstable boundary-limited model fits; these are review flags, not confirmed physical relationships.`,
+    const payload={ok:true,version:"2.5.6",source:result.source,generatedAt:new Date().toISOString(),periodYears:years,minimumMagnitude:minmag,returnedEvents:result.data.features.length,mayBeCapped:result.mayBeCapped,radiusKm,associationWindowDays,observationDays,minimumAftershocks:minAftershocks,candidateMainshockCount:built.candidateMainshockCount,candidateSequenceCount:built.totalCandidateSequenceCount,returnedSequenceCount:built.returnedSequenceCount,uniqueAssignedAftershockEvents:built.uniqueAssignedAftershockEvents,uniqueAssignedAftershockEventsAllCandidateMainshocks:built.uniqueAssignedAftershockEventsAllCandidateMainshocks,overlappingCandidateAssignments:built.overlappingCandidateAssignments,exclusiveAssignment:built.exclusiveAssignment,fitReadySequenceCount:fitReady,incompleteObservationCount:incomplete,boundaryLimitedFitCount:boundaryLimited,associationScreeningGrades:{higher:sequences.filter(s=>s.associationScreeningGrade==="higher").length,moderate:sequences.filter(s=>s.associationScreeningGrade==="moderate").length,lower:sequences.filter(s=>s.associationScreeningGrade==="lower").length},possibleParentRelationshipCount:built.possibleParentRelationshipCount,possibleParentLinkCount:built.possibleParentLinkCount,relatedCandidateRelationshipCount:built.relatedCandidateRelationshipCount,relatedCandidateSequenceCount:built.relatedCandidateSequenceCount,depthOutlierSequenceCount:built.depthOutlierSequenceCount,sequences,
+      method:`Retrospective screening: candidate mainshocks are local magnitude maxima within ${associationWindowDays} days before/after and ${radiusKm} km. Subsequent events within ${observationDays} days and ${radiusKm} km are assigned exclusively to one eligible candidate using the smallest normalized space-time score (distance/radius + elapsed time/follow-up); candidate-mainshock events are reserved and are not reassigned as aftershocks. Each candidate receives a heuristic association screening score (0–100), not a probability or statistical confidence value. The weighted components are event support 20%, temporal coverage 15%, spatial concentration 25%, depth similarity 20%, mainshock magnitude dominance 10% and fit stability 10%; grades are higher (75–100), moderate (55–74) and lower (0–54). Depth diagnostics compare each assigned event with the candidate mainshock. Only complete follow-ups are eligible for exploratory modified Omori rate n(t)=K/(t+c)^p versus constant-rate Poisson comparison using AIC. V2.5.6 adds data-quality flags for extreme depth, magnitude-order anomalies and unstable fits, and adds historical-rate estimate reporting with explicit before/after direction, depth-outlier counts and percentages, and clearer warnings for unstable boundary-limited model fits; these are review flags, not confirmed physical relationships.`,
       limitations:[
         "These are algorithmically selected candidate sequences, not verified foreshock-mainshock-aftershock classifications; the largest event in a local association window is selected as the candidate mainshock.",
         "Each catalog event is assigned to at most one displayed candidate sequence. Exclusive assignment is a transparent screening rule, not proof that the selected sequence is the physically correct parent sequence.",
@@ -3024,6 +3072,6 @@ app.get("*", (_req, res) => {
 
 app.listen(PORT, () => {
   console.log(
-    `Cyxhunter Earthquake Pulse V2.5.5 running on port ${PORT}`
+    `Cyxhunter Earthquake Pulse V2.5.6 running on port ${PORT}`
   );
 });
