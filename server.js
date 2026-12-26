@@ -2024,7 +2024,7 @@ app.get("/api/health", (_req, res) => {
   res.json({
     ok: true,
     app: "Cyxhunter Earthquake Pulse",
-    version: "2.5.9",
+    version: "2.5.10",
     time: new Date().toISOString(),
     source: "USGS FDSN Event Web Service",
     features: [
@@ -2059,6 +2059,7 @@ app.get("/api/health", (_req, res) => {
       "V2.5.7 report scope clarification, geographic overlays and probability interpretation; retains V2.5.6 aftershock data-quality flags for extreme depth, magnitude-order anomalies and unstable fits" ,
       "Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate estimate report with explicit geographic scope definitions, bounding-box coordinates, probability display guidance and sampling-interval caveats",
       "V2.5.8 front-page historical-rate outlook card and tabbed dashboard navigation",
+      "V2.5.10 automatically starts worldwide M5+ catalog ingestion when no catalog is loaded and resumes progress polling when already running",
       "V2.5.9 front-page Refresh outlook button generates and opens the full estimate report automatically"
     ]
   });
