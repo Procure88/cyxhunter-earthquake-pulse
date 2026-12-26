@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.5.8</title>
+  <title>Cyxhunter Earthquake Pulse V2.5.9</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -113,7 +113,7 @@
 </head>
 <body>
 <header>
-  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.8</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
+  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.9</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
   <div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div>
 </header>
 <main>
@@ -287,7 +287,7 @@
 
 
   <section class="panel" id="aftershockAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.8 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.9 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
     <div class="pattern-grid" style="margin-top:12px">
       <label class="pattern-subpanel">Historical period<br><select id="aftershockYears"><option value="5">5 years</option><option value="10" selected>10 years</option><option value="20">20 years</option><option value="30">30 years</option></select></label>
       <label class="pattern-subpanel">Minimum magnitude<br><select id="aftershockMinMag"><option>3</option><option selected>3.5</option><option>4</option><option>4.5</option><option>5</option></select></label>
@@ -314,7 +314,7 @@
   </section>
 
   <section class="panel" id="historicalRateEstimatePanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.8 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.9 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
     <div id="historicalRateEstimateStatus" class="hint" style="margin:12px 0">Download the worldwide M5+ catalog first. The report uses that catalog and does not predict future earthquakes.</div>
     <div id="historicalRateEstimateStats" class="history-stats"></div>
     <h3 style="margin-top:14px">Worldwide and Philippines estimates</h3><div id="historicalRateEstimateTables" style="overflow:auto">No estimate report loaded.</div>
@@ -1304,7 +1304,17 @@
   }
   $("frontOutlookScope").addEventListener("change",()=>{if(historicalRateReportCache)renderFrontOutlookCard(historicalRateReportCache);});
   $("frontOutlookPeriod").addEventListener("change",()=>{if(historicalRateReportCache)renderFrontOutlookCard(historicalRateReportCache);});
-  $("frontOutlookGenerate").addEventListener("click",()=>{activateDashboardTab("outlook");runHistoricalRateEstimateReport();});
+  $("frontOutlookGenerate").addEventListener("click",async()=>{
+    const btn=$("frontOutlookGenerate");
+    btn.disabled=true;btn.textContent="Generating report…";
+    activateDashboardTab("outlook");
+    const completed=await runHistoricalRateEstimateReport();
+    btn.disabled=false;btn.textContent=completed?"Outlook refreshed":"Retry report";
+    if(completed){
+      $("historicalRateEstimatePanel").scrollIntoView({behavior:"smooth",block:"start"});
+      setTimeout(()=>{btn.textContent="Refresh outlook";},2200);
+    }
+  });
   $("frontOutlookDetails").addEventListener("click",()=>activateDashboardTab("outlook"));
   async function runHistoricalRateEstimateReport(){
 
@@ -1326,7 +1336,8 @@
       L.circleMarker([13,121.5],{radius:8,color:"#2365a8",fillColor:"#3b82c4",fillOpacity:.7}).addTo(historicalRateMap).bindPopup("Philippines broad bounding-box screening center — historical statistics only, not a predicted location.");
       setTimeout(()=>historicalRateMap&&historicalRateMap.invalidateSize(),100);
       $("historicalRateEstimateNotes").style.display="block";$("historicalRateEstimateNotes").innerHTML=`<strong>Method:</strong> ${escapeHtml(a.method)}<ul>${a.limitations.map(x=>`<li>${escapeHtml(x)}</li>`).join("")}</ul>`;
-    }catch(error){status.textContent=`${error.message} Download the worldwide M5+ catalog in this Render session and try again.`;}
+      return true;
+    }catch(error){status.textContent=`${error.message} Download the worldwide M5+ catalog in this Render session and try again.`;return false;}
     finally{btn.disabled=false;btn.textContent="Generate estimate report";}
   }
   $("runHistoricalRateEstimates").addEventListener("click",runHistoricalRateEstimateReport);
