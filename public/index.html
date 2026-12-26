@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Cyxhunter Earthquake Pulse V2.5.7</title>
+  <title>Cyxhunter Earthquake Pulse V2.5.8</title>
   <meta name="description" content="Public earthquake monitoring and seismic activity dashboard for the Philippines and the world.">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
@@ -80,11 +80,40 @@
     @media(max-width:520px){#historyMap{height:360px}.history-stats{grid-template-columns:1fr}main{padding:15px 12px 30px}header{padding:16px 12px}.cards{gap:8px}.card{padding:12px}.value{font-size:23px}.updated{width:100%;margin:0}.map{height:390px}}
     .version-badge{display:inline-block;vertical-align:middle;margin-left:8px;padding:3px 8px;border:1px solid #3b82f6;border-radius:999px;background:rgba(59,130,246,.14);color:#93c5fd;font-size:11px;font-weight:800;letter-spacing:.5px;white-space:nowrap}
     @media(max-width:520px){.version-badge{font-size:10px;margin-left:4px;padding:2px 6px}}
+
+    .outlook-hero{margin:0 0 16px;padding:18px;background:linear-gradient(135deg,#13243a,#102b39 65%,#14243a);border-color:#28536a}
+    .outlook-hero-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+    .outlook-kicker{font-size:10px;font-weight:800;letter-spacing:.14em;color:#63d5c2;margin-bottom:6px}
+    .outlook-hero h2{font-size:19px;margin:0 0 4px}
+    .outlook-actions{display:flex;align-items:end;gap:8px;flex-wrap:wrap}
+    .outlook-control{display:grid;gap:5px;color:var(--muted);font-size:10px;font-weight:700}
+    .outlook-control select{min-width:145px;padding:8px 10px}
+    .outlook-status{font-size:11px;color:var(--muted);margin:12px 0 10px}
+    .outlook-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+    .outlook-tile{background:rgba(7,17,30,.65);border:1px solid #29445d;border-radius:11px;padding:13px;min-width:0}
+    .outlook-tile span{display:block;color:#9eb0c7;font-size:11px;font-weight:800;letter-spacing:.08em}
+    .outlook-tile strong{display:block;font-size:25px;margin:7px 0 3px;color:#f4f8ff}
+    .outlook-tile small{display:block;color:#9eb0c7;font-size:10px;line-height:1.5}
+    .outlook-locations{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:13px;padding-top:12px;border-top:1px solid #29445d;font-size:11px}
+    .outlook-locations strong{font-size:11px}
+    .outlook-locations .hint{margin-top:4px}
+    .secondary-button{background:#20364e;border-color:#3b5875}
+    .outlook-disclaimer{font-size:10px;line-height:1.5;color:#e7d6ae;background:#28271f;border-left:3px solid var(--warn);padding:8px 10px;border-radius:6px;margin-top:12px}
+    .page-tabs{display:flex;gap:7px;overflow-x:auto;padding:5px 2px 12px;margin:2px 0 8px;scrollbar-width:thin}
+    .page-tab{flex:0 0 auto;background:#17243a;border:1px solid #2b405a;color:#b9c8da;border-radius:999px;padding:10px 14px;font-size:12px;font-weight:800}
+    .page-tab[aria-selected="true"]{background:#167d78;border-color:#2ab3a4;color:white;box-shadow:0 4px 14px rgba(22,125,120,.2)}
+    .page-panel{display:none;min-width:0}
+    .page-panel.active{display:block}
+    .page-panel>.panel,.page-panel>.history-panel,.page-panel>.pattern-panel{margin-top:0!important;margin-bottom:14px}
+    .page-panel .timeline-panel{margin-top:0}
+    @media(max-width:760px){.outlook-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}.outlook-hero{padding:14px}.outlook-hero h2{font-size:17px}.outlook-control select{min-width:128px}}
+    @media(max-width:420px){.outlook-tiles{gap:7px}.outlook-tile{padding:10px}.outlook-tile strong{font-size:21px}.page-tab{padding:9px 12px}}
+
   </style>
 </head>
 <body>
 <header>
-  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.7</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
+  <div class="brand"><div class="logo">C</div><div><h1>CYXHUNTER EARTHQUAKE PULSE <span class="version-badge">V2.5.8</span></h1><div class="sub">Earthquake monitoring • Seismic activity intelligence</div></div></div>
   <div><div class="status">● DATA MONITORING ONLINE</div><div class="developer-credit">Developed by Mark Louie Dolot</div></div>
 </header>
 <main>
@@ -100,6 +129,27 @@
     <div class="card"><div class="label">Largest magnitude</div><div class="value" id="largest">—</div><div class="hint" id="largestPlace">No event selected</div></div>
     <div class="card"><div class="label">Average magnitude</div><div class="value" id="average">—</div><div class="hint">Recorded events in current results</div></div>
     <div class="card"><div class="label">Data source</div><div class="value" style="font-size:19px">USGS</div><div class="hint">FDSN earthquake catalog</div></div>
+  </section>
+
+  <section class="panel outlook-hero" id="frontOutlookCard" aria-labelledby="frontOutlookTitle">
+    <div class="outlook-hero-head"><div><div class="outlook-kicker">HISTORICAL-RATE OUTLOOK</div>
+      <h2 id="frontOutlookTitle">Earthquake Outlook at a Glance</h2>
+      <p class="hint">Worldwide and Philippines historical-rate illustrations for M5+, M6+, M7+ and M8+.</p></div>
+      <div class="outlook-actions">
+        <label class="outlook-control">Area<select id="frontOutlookScope" aria-label="Outlook geographic area"><option value="worldwide">Worldwide</option><option value="philippines">Philippines screening area</option></select></label>
+        <label class="outlook-control">Period<select id="frontOutlookPeriod" aria-label="Outlook time period"><option value="7 days">Next 7 days</option><option value="30 days" selected>Next 30 days</option><option value="1 year">Next 1 year</option><option value="10 years">Next 10 years</option></select></label>
+        <button id="frontOutlookGenerate" type="button">Refresh outlook</button>
+      </div></div>
+    <div id="frontOutlookStatus" class="outlook-status">Preparing historical-rate outlook. If no data appears, open Catalog &amp; Research and download the worldwide M5+ catalog.</div>
+    <div id="frontOutlookTiles" class="outlook-tiles">
+      <div class="outlook-tile"><span>M5+</span><strong>—</strong><small>Expected events · P(≥1) —</small></div>
+      <div class="outlook-tile"><span>M6+</span><strong>—</strong><small>Expected events · P(≥1) —</small></div>
+      <div class="outlook-tile"><span>M7+</span><strong>—</strong><small>Expected events · P(≥1) —</small></div>
+      <div class="outlook-tile"><span>M8+</span><strong>—</strong><small>Expected events · P(≥1) —</small></div>
+    </div>
+    <div class="outlook-locations"><div><strong>Where has activity historically concentrated?</strong><div id="frontOutlookLocations" class="hint">Historical activity areas will appear after the catalog report is generated.</div></div>
+      <button id="frontOutlookDetails" type="button" class="secondary-button">Open full outlook report</button></div>
+    <div class="outlook-disclaimer">Historical-rate illustration only — not an earthquake prediction, warning, or forecast of a future epicenter. The listed areas are historical concentrations, not predicted locations.</div>
   </section>
   <div class="layout">
     <section class="panel">
@@ -237,7 +287,7 @@
 
 
   <section class="panel" id="aftershockAnalysisPanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.7 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.8 Earthquake Sequence &amp; Aftershock Analysis</h2><div class="hint">Retrospective candidate screening with transparent association scores, spatial/depth diagnostics, and exploratory modified Omori fits.</div></div><button id="runAftershockAnalysis" type="button">Run aftershock analysis</button></div>
     <div class="pattern-grid" style="margin-top:12px">
       <label class="pattern-subpanel">Historical period<br><select id="aftershockYears"><option value="5">5 years</option><option value="10" selected>10 years</option><option value="20">20 years</option><option value="30">30 years</option></select></label>
       <label class="pattern-subpanel">Minimum magnitude<br><select id="aftershockMinMag"><option>3</option><option selected>3.5</option><option>4</option><option>4.5</option><option>5</option></select></label>
@@ -264,7 +314,7 @@
   </section>
 
   <section class="panel" id="historicalRateEstimatePanel" style="margin-top:14px">
-    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.7 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
+    <div class="history-head"><div><h2 style="margin:0 0 5px">V2.5.8 Historical Earthquake Rate Estimate Report</h2><div class="hint">Worldwide and Philippines M5+, M6+, M7+ and M8+ historical-rate illustrations for 7 days, 30 days, 1 year and 10 years, with explicit geographic screening boundaries and interpretation notes.</div></div><button id="runHistoricalRateEstimates" type="button">Generate estimate report</button></div>
     <div id="historicalRateEstimateStatus" class="hint" style="margin:12px 0">Download the worldwide M5+ catalog first. The report uses that catalog and does not predict future earthquakes.</div>
     <div id="historicalRateEstimateStats" class="history-stats"></div>
     <h3 style="margin-top:14px">Worldwide and Philippines estimates</h3><div id="historicalRateEstimateTables" style="overflow:auto">No estimate report loaded.</div>
@@ -354,6 +404,40 @@
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
 <script>
+
+  function setupDashboardTabs(){
+    const main=document.querySelector("main"),layout=main.querySelector(".layout");
+    const definitions=[
+      {id:"overview",label:"Overview",nodes:[layout]},
+      {id:"timeline",label:"Live & Timeline",nodes:[main.querySelector(".timeline-panel")]},
+      {id:"outlook",label:"Earthquake Outlook",nodes:[document.getElementById("historicalRateEstimatePanel"),document.getElementById("regionalAnalysisPanel")]},
+      {id:"history",label:"Historical Analysis",nodes:[main.querySelector(".history-panel"),main.querySelector(".pattern-panel")]},
+      {id:"aftershocks",label:"Aftershock Analysis",nodes:[document.getElementById("aftershockAnalysisPanel")]},
+      {id:"research",label:"Catalog & Research",nodes:[
+        document.getElementById("globalCatalogPanel"),document.getElementById("magnitudeQualityPanel"),
+        document.getElementById("magnitudeFrequencyPanel"),document.getElementById("sequenceAwarePanel"),
+        document.getElementById("regionalRecurrenceV24Panel"),document.getElementById("catalogReconciliationPanel")
+      ]}
+    ];
+    const nav=document.createElement("nav");nav.className="page-tabs";nav.setAttribute("role","tablist");nav.setAttribute("aria-label","Earthquake Pulse pages");
+    const panels=document.createElement("div");panels.id="dashboardPages";
+    definitions.forEach((def,index)=>{
+      const button=document.createElement("button");button.type="button";button.className="page-tab";button.id=`tab-${def.id}`;
+      button.setAttribute("role","tab");button.setAttribute("aria-controls",`page-${def.id}`);button.setAttribute("aria-selected",index===0?"true":"false");button.textContent=def.label;nav.appendChild(button);
+      const panel=document.createElement("section");panel.className="page-panel"+(index===0?" active":"");panel.id=`page-${def.id}`;
+      panel.setAttribute("role","tabpanel");panel.setAttribute("aria-labelledby",button.id);
+      def.nodes.filter(Boolean).forEach(node=>panel.appendChild(node));panels.appendChild(panel);
+      button.addEventListener("click",()=>activateDashboardTab(def.id));
+    });
+    main.insertBefore(nav,document.getElementById("frontOutlookCard").nextSibling);
+    main.insertBefore(panels,nav.nextSibling);
+    window.activateDashboardTab=activateDashboardTab;
+    function activateDashboardTab(id){
+      definitions.forEach(def=>{const active=def.id===id;document.getElementById(`page-${def.id}`).classList.toggle("active",active);const b=document.getElementById(`tab-${def.id}`);b.setAttribute("aria-selected",active?"true":"false");b.tabIndex=active?0:-1;});
+      requestAnimationFrame(()=>{[map,timelineMap,historyMap].forEach(m=>m.invalidateSize({pan:false}));if(typeof historicalRateMap!=="undefined"&&historicalRateMap)historicalRateMap.invalidateSize({pan:false});});
+    }
+  }
+
   const PHILIPPINES_BOUNDS = L.latLngBounds([[4.3, 115.5], [21.8, 127.5]]);
   const map = L.map("map", {
     zoomControl: true,
@@ -411,6 +495,7 @@
     history: L.layerGroup().addTo(historyMap)
   };
   let tectonicGeoJson = null;
+  setupDashboardTabs();
   const PLATE_BOUNDARY_GEOJSON_URL = "https://hifld.publicenvirodata.org/storage/hifld/plate-boundaries/plate-boundaries/v1.0.0/geojson/plate-boundaries-geojson.geojson";
   function plateBoundaryStyle(feature) {
     const label = String(feature?.properties?.LABEL || "").toLowerCase();
@@ -968,6 +1053,7 @@
 
   let globalCatalogPoll = null;
   let globalRegionalAnalysisData = null;
+  let autoLoadedHistoricalRateReport=false;
   async function refreshGlobalCatalogStatus() {
     const response = await fetch("/api/global/catalog/status");
     const data = await response.json();
@@ -1003,6 +1089,7 @@
     ].map(([label,value]) => `<div class="history-stat"><span class="label">${label}</span><b>${value}</b></div>`).join("");
     $("globalCatalogDetails").textContent = `Period: ${s.periodStart ? new Date(s.periodStart).toLocaleDateString() : "—"} to ${s.periodEnd ? new Date(s.periodEnd).toLocaleDateString() : "—"} (${s.periodYears || "—"} years). Total valid events: ${Number(s.totalEvents || 0).toLocaleString()}. Unique USGS IDs: ${Number(s.uniqueEventIds || 0).toLocaleString()}. Magnitude types: ${(s.magnitudeTypes || []).join(", ") || "not reported"}. Annual event counts are available for the next regional rate analysis. Data remains in server memory and must be downloaded again after a Render restart or redeploy.`;
     exportBtn.disabled = false;
+    if(!autoLoadedHistoricalRateReport){autoLoadedHistoricalRateReport=true;runHistoricalRateEstimateReport().catch(()=>{});}
     return data;
   }
   async function startGlobalCatalog() {
@@ -1197,12 +1284,34 @@
   $("runRegionalRecurrence").addEventListener("click",runRegionalRecurrenceV24);
 
 
+
   let historicalRateMap=null;
+  let historicalRateReportCache=null;
+  function renderFrontOutlookCard(a){
+    historicalRateReportCache=a;
+    const scope=$("frontOutlookScope").value,period=$("frontOutlookPeriod").value;
+    const rows=scope==="worldwide"?a.worldwide:a.philippines;
+    $("frontOutlookTiles").innerHTML=rows.map(item=>{
+      const w=item.windows.find(x=>x.label===period);
+      const probability=w.probabilityAtLeastOnePercent>=99.95?"≈100%":`${w.probabilityAtLeastOnePercent}%`;
+      return `<div class="outlook-tile"><span>M${item.threshold}+</span><strong>${Number(w.expectedEvents).toLocaleString(undefined,{maximumFractionDigits:3})}</strong><small>Expected events · P(≥1) ${probability}</small></div>`;
+    }).join("");
+    const top=(a.rankedByThreshold.find(x=>x.threshold===5)?.regions||[]).slice(0,3).map(r=>r.name);
+    $("frontOutlookLocations").textContent=scope==="worldwide"
+      ? (top.length?`${top.join(" · ")} — highest historical M5+ screening rates.`:"Historical regional ranking unavailable.")
+      : "Philippines broad bounding-box screening area. The wider “Philippines & nearby” box is a separate regional group; no future epicenter is identified.";
+    $("frontOutlookStatus").textContent=`Updated ${new Date(a.generatedAt).toLocaleString()} · ${Number(a.catalog.records).toLocaleString()} catalog records · ${a.catalog.exposureYears} years of catalog exposure.`;
+  }
+  $("frontOutlookScope").addEventListener("change",()=>{if(historicalRateReportCache)renderFrontOutlookCard(historicalRateReportCache);});
+  $("frontOutlookPeriod").addEventListener("change",()=>{if(historicalRateReportCache)renderFrontOutlookCard(historicalRateReportCache);});
+  $("frontOutlookGenerate").addEventListener("click",()=>{activateDashboardTab("outlook");runHistoricalRateEstimateReport();});
+  $("frontOutlookDetails").addEventListener("click",()=>activateDashboardTab("outlook"));
   async function runHistoricalRateEstimateReport(){
+
     const btn=$("runHistoricalRateEstimates"),status=$("historicalRateEstimateStatus");btn.disabled=true;btn.textContent="Calculating…";status.textContent="Calculating worldwide and Philippines historical-rate estimates from the loaded USGS catalog…";
     try{
       const response=await fetch("/api/global/catalog/historical-rate-estimates");const data=await response.json();if(!response.ok||!data.ok)throw new Error(data.error||"Historical-rate report failed.");
-      const a=data.analysis;status.textContent=`Completed ${new Date(a.generatedAt).toLocaleString()}. ${Number(a.catalog.records).toLocaleString()} records across ${a.catalog.exposureYears} years (${a.catalog.start.slice(0,10)} to ${a.catalog.end.slice(0,10)}).`;
+      const a=data.analysis;renderFrontOutlookCard(a);status.textContent=`Completed ${new Date(a.generatedAt).toLocaleString()}. ${Number(a.catalog.records).toLocaleString()} records across ${a.catalog.exposureYears} years (${a.catalog.start.slice(0,10)} to ${a.catalog.end.slice(0,10)}).`;
       $("historicalRateEstimateStats").innerHTML=[["Catalog records",Number(a.catalog.records).toLocaleString()],["Exposure period",`${a.catalog.exposureYears} years`],["Worldwide M5+",a.worldwide[0].count.toLocaleString()],["Philippines M5+",a.philippines[0].count.toLocaleString()]].map(([l,v])=>`<div class="history-stat"><span class="label">${escapeHtml(l)}</span><b>${escapeHtml(v)}</b></div>`).join("");
       const probabilityLabel=value=>value>=99.95?"≈100%":`${value}%`;
       const makeTable=(title,arr)=>`<h4>${title}</h4><table style="width:100%;border-collapse:collapse;min-width:760px"><thead><tr><th style="text-align:left;padding:7px">Magnitude</th><th>Historical count</th><th>Annual rate</th>${a.windows.map(w=>`<th>${w.label}<br><span class="hint">expected / P(≥1)</span></th>`).join("")}</tr></thead><tbody>${arr.map(e=>`<tr><td style="padding:7px;border-top:1px solid var(--line)"><b>M${e.threshold}+</b></td><td style="text-align:center;border-top:1px solid var(--line)">${e.count.toLocaleString()}</td><td style="text-align:center;border-top:1px solid var(--line)">${e.annualRate}/yr</td>${e.windows.map(w=>`<td style="text-align:center;border-top:1px solid var(--line)">${w.expectedEvents}<br><span class="hint">${probabilityLabel(w.probabilityAtLeastOnePercent)}</span><br><span class="hint">approx. 95% expected-count range ${w.approximateCountRange95[0]}–${w.approximateCountRange95[1]}</span></td>`).join("")}</tr>`).join("")}</tbody></table>`;
